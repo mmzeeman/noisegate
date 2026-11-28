@@ -402,6 +402,11 @@ file_key(_) ->
 %% lists, `{env, "VAR"}` items expand in place and missing ones are dropped.
 %% A third element provides a fallback: `{env, "VAR", Default}` expands to
 %% Default when the variable is unset or empty.
+%%
+%% Values of the form `{file, "PATH"}` are read from the file through
+%% `erl_prim_loader:read_file/1`, like the config file itself, so the file can
+%% live in an archive or be fetched by a custom loader. Trailing newlines are
+%% stripped. A missing or unreadable file fails with `{file_error, Path}`.
 expand_env({env, Var}) ->
     env_value(Var);
 expand_env({env, Var, Default}) ->
@@ -413,10 +418,36 @@ expand_env({env, Var, Default}) ->
         {error, _} = Error ->
             Error
     end;
+expand_env({file, Path}) ->
+    file_value(Path);
 expand_env(Value) when is_list(Value), Value =/= [], not is_integer(hd(Value)) ->
     expand_env_items(Value, []);
 expand_env(Value) ->
     {ok, Value}.
+
+file_value(Path) when is_list(Path), Path =/= [], is_integer(hd(Path)) ->
+    case erl_prim_loader:read_file(Path) of
+        {ok, Binary} ->
+            {ok, trim_newlines(chars_to_list(Binary))};
+        error ->
+            {error, {file_error, Path}}
+    end;
+file_value(Path) ->
+    {error, {invalid_file, Path}}.
+
+chars_to_list(Binary) ->
+    case unicode:characters_to_list(Binary, utf8) of
+        List when is_list(List) -> List;
+        _ -> unicode:characters_to_list(Binary, latin1)
+    end.
+
+trim_newlines(String) ->
+    lists:reverse(skip_newlines(lists:reverse(String))).
+
+skip_newlines([C | Rest]) when C =:= $\n; C =:= $\r ->
+    skip_newlines(Rest);
+skip_newlines(String) ->
+    String.
 
 expand_env_items([], Acc) ->
     {ok, lists:reverse(Acc)};

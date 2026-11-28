@@ -336,6 +336,26 @@ and missing ones are dropped:
     {authorized_keys, [{env, "NOISEGATE_AUTHORIZED_KEYS"}]}.
     {chunk_size, {env, "NOISEGATE_CHUNK_SIZE", 16384}}.
 
+### Values from files
+
+Any value can also be read from a file with `{file, "PATH"}`, following the
+common `_FILE` convention for secrets in Docker and Kubernetes. The file is
+read through `erl_prim_loader:read_file/1`, like the configuration file
+itself, so it can live in an archive or be fetched by a custom loader.
+Trailing newlines are stripped; a missing or unreadable file fails
+distribution startup:
+
+    {authorized_keys, {file, "/run/secrets/noisegate_authorized_keys"}}.
+    {suite, {env, "NOISEGATE_SUITE", {file, "/run/secrets/noisegate_suite"}}}.
+
+Inside a list, `{file, "PATH"}` items expand in place, so mounted key files
+can be combined with entries listed directly:
+
+    {authorized_keys, [
+        {"alice@alice.example.com", "pWEtzDwNCbr6YlNjYNPIh931+jJTcN7GY5RZI0danWA="},
+        {file, "/run/secrets/noisegate_authorized_keys"}
+    ]}.
+
 ### Static authorized keys
 
 The cluster's authorized keys can be listed directly in the configuration
