@@ -316,7 +316,11 @@ Start the node with:
         -name alice@alice.example.com
 
 A missing or unreadable file, or a malformed term, fails distribution
-startup; `%` starts a comment.
+startup; `%` starts a comment. The file is read through
+`erl_prim_loader:read_file/1`, like `-ssl_dist_optfile`, so it can also come
+from a code archive or a custom boot-time loader. Unlike
+`-ssl_dist_optfile`, the content is parsed as data terms only and is never
+evaluated.
 
 ### Values from the environment
 

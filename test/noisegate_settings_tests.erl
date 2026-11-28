@@ -92,6 +92,18 @@ read_optfile_test_() ->
           ?assertMatch({error, {bad_optfile, _, _}},
                        noisegate_settings:read_optfile("/noisegate/no/such/file.cfg"))
       end},
+     {"expressions are never evaluated",
+      fun() -> with_file("begin os:cmd(\"touch /tmp/noisegate_pwned\"), {suite, aesgcm_sha256} end.\n",
+                         fun(Path) ->
+          ?assertMatch({error, {bad_optfile, _, {1, erl_parse, "bad term"}}},
+                       noisegate_settings:read_optfile(Path)),
+          ?assertNot(filelib:is_file("/tmp/noisegate_pwned"))
+      end) end},
+     {"%% coding: utf-8 comment selects the encoding",
+      fun() -> with_file(<<"%% coding: utf-8\n{dir, \"héllo\"}.\n"/utf8>>, fun(Path) ->
+          {ok, Settings} = noisegate_settings:read_optfile(Path),
+          ?assertEqual("héllo", maps:get("dir", Settings))
+      end) end},
      {"non-tuple terms are rejected",
       fun() -> with_file("{suite, aesgcm_sha256}.\n[1, 2].\n", fun(Path) ->
           ?assertMatch({error, {bad_optfile, _, {invalid_term, [1, 2]}}},

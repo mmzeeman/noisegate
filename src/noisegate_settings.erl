@@ -317,13 +317,56 @@ env_optfile(Env) ->
 %% syntax, one `{Key, Value}` tuple per setting, for example `{suite,
 %% aesgcm_blake2b}.` or `{authorized_keys, [{"a@h", "base64key"}]}.`. Values
 %% accept the native terms and the string forms used by flags and env.
+%%
+%% The file is read through `erl_prim_loader:read_file/1`, like
+%% `-ssl_dist_optfile`, so it can live in an archive or be fetched by a
+%% custom loader. The content is parsed as data terms only; unlike
+%% `-ssl_dist_optfile` nothing is evaluated.
 -spec read_optfile(file:filename()) -> {ok, map()} | {error, term()}.
 read_optfile(Path) ->
-    case file:consult(Path) of
-        {ok, Terms} ->
-            file_settings(Terms, Path, #{});
-        {error, Reason} ->
-            {error, {bad_optfile, Path, Reason}}
+    case erl_prim_loader:read_file(Path) of
+        {ok, Binary} ->
+            consult_binary(Binary, Path);
+        error ->
+            {error, {bad_optfile, Path, not_found}}
+    end.
+
+consult_binary(Binary, Path) ->
+    Encoding =
+        case epp:read_encoding_from_binary(Binary) of
+            none -> latin1;
+            Enc -> Enc
+        end,
+    case unicode:characters_to_list(Binary, Encoding) of
+        {error, _Done, Rest} ->
+            {error, {bad_optfile, Path, {encoding_error, Rest}}};
+        {incomplete, _Done, Rest} ->
+            {error, {bad_optfile, Path, {encoding_incomplete, Rest}}};
+        String when is_list(String) ->
+            case consult_string(String) of
+                {ok, Terms} ->
+                    file_settings(Terms, Path, #{});
+                {error, Reason} ->
+                    {error, {bad_optfile, Path, Reason}}
+            end
+    end.
+
+%% Same scanning as `file:consult`: terms separated by dots, nothing evaluated.
+consult_string(String) ->
+    scan_terms(erl_scan:tokens([], String, 1), []).
+
+scan_terms({more, Cont}, Acc) ->
+    scan_terms(erl_scan:tokens(Cont, eof, 1), Acc);
+scan_terms({done, {eof, _}, _}, Acc) ->
+    {ok, lists:reverse(Acc)};
+scan_terms({done, {error, Info, _End}, _}, _Acc) ->
+    {error, Info};
+scan_terms({done, {ok, Tokens, End}, Rest}, Acc) ->
+    case erl_parse:parse_term(Tokens) of
+        {ok, Term} ->
+            scan_terms(erl_scan:tokens([], Rest, End), [Term | Acc]);
+        {error, Info} ->
+            {error, Info}
     end.
 
 file_settings([], _Path, Acc) ->
