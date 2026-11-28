@@ -17,7 +17,6 @@
 %% See the License for the specific language governing permissions and
 %% limitations under the License.
 
-
 -module(noisegate_keys).
 
 %% This module is called while the VM is still booting (from `listen/2`), so it is
