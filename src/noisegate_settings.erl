@@ -407,6 +407,8 @@ file_key(_) ->
 %% `erl_prim_loader:read_file/1`, like the config file itself, so the file can
 %% live in an archive or be fetched by a custom loader. Trailing newlines are
 %% stripped. A missing or unreadable file fails with `{file_error, Path}`.
+%% The path itself may be dynamic, for example `{file, {env, "FILENAME"}}` or
+%% `{file, {env, "FILENAME", "default/path"}}`.
 expand_env({env, Var}) ->
     env_value(Var);
 expand_env({env, Var, Default}) ->
@@ -419,7 +421,14 @@ expand_env({env, Var, Default}) ->
             Error
     end;
 expand_env({file, Path}) ->
-    file_value(Path);
+    case expand_env(Path) of
+        {ok, Resolved} ->
+            file_value(Resolved);
+        missing ->
+            {error, {file_error, Path}};
+        {error, _} = Error ->
+            Error
+    end;
 expand_env(Value) when is_list(Value), Value =/= [], not is_integer(hd(Value)) ->
     expand_env_items(Value, []);
 expand_env(Value) ->

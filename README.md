@@ -343,10 +343,14 @@ common `_FILE` convention for secrets in Docker and Kubernetes. The file is
 read through `erl_prim_loader:read_file/1`, like the configuration file
 itself, so it can live in an archive or be fetched by a custom loader.
 Trailing newlines are stripped; a missing or unreadable file fails
-distribution startup:
+distribution startup. The path itself may be dynamic, so the file to read
+can be selected through the environment:
 
     {authorized_keys, {file, "/run/secrets/noisegate_authorized_keys"}}.
     {suite, {env, "NOISEGATE_SUITE", {file, "/run/secrets/noisegate_suite"}}}.
+    {authorized_keys, {file, {env, "NOISEGATE_AUTHORIZED_KEYS_FILE"}}}.
+    {authorized_keys, {file, {env, "NOISEGATE_AUTHORIZED_KEYS_FILE",
+                              "/run/secrets/noisegate_authorized_keys"}}}.
 
 Inside a list, `{file, "PATH"}` items expand in place, so mounted key files
 can be combined with entries listed directly:

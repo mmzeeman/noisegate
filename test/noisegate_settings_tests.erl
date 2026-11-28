@@ -285,6 +285,43 @@ file_value_test_() ->
           ?assertMatch({error, {bad_optfile, _, {invalid_file, 123}}},
                        noisegate_settings:read_optfile(Path))
       end) end},
+     {"the file path may come from the environment",
+      fun() ->
+          KeysPath = "/tmp/noisegate_dynpath_test_" ++ integer_to_list(erlang:unique_integer([positive])),
+          ok = file:write_file(KeysPath, "a@host QUJD\n"),
+          true = os:putenv("NOISEGATE_TEST_KEYS_PATH", KeysPath),
+          try with_file("{authorized_keys, {file, {env, \"NOISEGATE_TEST_KEYS_PATH\"}}}.\n", fun(Path) ->
+              {ok, Settings} = noisegate_settings:read_optfile(Path),
+              ?assertEqual("a@host QUJD", maps:get("authorized_keys", Settings))
+          end)
+          after file:delete(KeysPath),
+                os:unsetenv("NOISEGATE_TEST_KEYS_PATH") end
+      end},
+     {"a dynamic path may have a default",
+      fun() ->
+          KeysPath = "/tmp/noisegate_dynpath_def_test_" ++ integer_to_list(erlang:unique_integer([positive])),
+          ok = file:write_file(KeysPath, "b@host REVG\n"),
+          true = os:unsetenv("NOISEGATE_TEST_KEYS_PATH2"),
+          try with_file("{authorized_keys, {file, {env, \"NOISEGATE_TEST_KEYS_PATH2\", \"" ++ KeysPath ++ "\"}}}.\n", fun(Path) ->
+              {ok, Settings} = noisegate_settings:read_optfile(Path),
+              ?assertEqual("b@host REVG", maps:get("authorized_keys", Settings)),
+              true = os:putenv("NOISEGATE_TEST_KEYS_PATH2", "/noisegate/no/such/keys"),
+              ?assertMatch({error, {bad_optfile, _, {file_error, "/noisegate/no/such/keys"}}},
+                           noisegate_settings:read_optfile(Path))
+          end)
+          after file:delete(KeysPath),
+                os:unsetenv("NOISEGATE_TEST_KEYS_PATH2") end
+      end},
+     {"a dynamic path with no value fails",
+      fun() ->
+          true = os:unsetenv("NOISEGATE_TEST_KEYS_PATH3"),
+          try with_file("{authorized_keys, {file, {env, \"NOISEGATE_TEST_KEYS_PATH3\"}}}.\n", fun(Path) ->
+              ?assertMatch({error, {bad_optfile, _,
+                                    {file_error, {env, "NOISEGATE_TEST_KEYS_PATH3"}}}},
+                           noisegate_settings:read_optfile(Path))
+          end)
+          after os:unsetenv("NOISEGATE_TEST_KEYS_PATH3") end
+      end},
      {"multi-line authorized keys from a file parse end to end",
       fun() ->
           KeysPath = "/tmp/noisegate_keys_parse_test_" ++ integer_to_list(erlang:unique_integer([positive])),
