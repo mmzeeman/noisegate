@@ -326,12 +326,15 @@ evaluated.
 
 Any value in the file can be pulled from the OS environment with
 `{env, "VARIABLE"}`. An unset or empty variable removes the setting, so the
-default applies; inside a list, `{env, "VARIABLE"}` items expand in place
+default applies; a third element provides a fallback value, and
+`{env, "VARIABLE", Default}` expands to `Default` when the variable is unset
+or empty. Inside a list, `{env, "VARIABLE"}` items expand in place
 and missing ones are dropped:
 
     {dir, {env, "NOISEGATE_DIR"}}.
     {key_file, {env, "NOISEGATE_KEY_FILE"}}.
     {authorized_keys, [{env, "NOISEGATE_AUTHORIZED_KEYS"}]}.
+    {chunk_size, {env, "NOISEGATE_CHUNK_SIZE", 16384}}.
 
 ### Static authorized keys
 

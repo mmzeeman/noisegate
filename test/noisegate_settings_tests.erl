@@ -190,4 +190,51 @@ optfile_env_test_() ->
       fun() -> with_file("{suite, {env, 123}}.\n", fun(Path) ->
           ?assertMatch({error, {bad_optfile, _, {invalid_env, 123}}},
                        noisegate_settings:read_optfile(Path))
-      end) end}].
+      end) end},
+     {"{env, Var, Default} uses the default when the variable is unset or empty",
+      fun() ->
+          true = os:unsetenv("NOISEGATE_TEST_SUITE_DEFAULT"),
+          try with_file("{suite, {env, \"NOISEGATE_TEST_SUITE_DEFAULT\", aesgcm_sha256}}.\n", fun(Path) ->
+              {ok, Settings} = noisegate_settings:read_optfile(Path),
+              ?assertEqual(aesgcm_sha256, maps:get("suite", Settings)),
+              {ok, Parsed} = noisegate_settings:parse(#{optfile => Path}),
+              ?assertEqual(aesgcm_sha256, maps:get(suite, Parsed)),
+              true = os:putenv("NOISEGATE_TEST_SUITE_DEFAULT", ""),
+              {ok, Empty} = noisegate_settings:read_optfile(Path),
+              ?assertEqual(aesgcm_sha256, maps:get("suite", Empty)),
+              true = os:putenv("NOISEGATE_TEST_SUITE_DEFAULT", "aesgcm_blake2b"),
+              {ok, Set} = noisegate_settings:read_optfile(Path),
+              ?assertEqual("aesgcm_blake2b", maps:get("suite", Set))
+          end)
+          after os:unsetenv("NOISEGATE_TEST_SUITE_DEFAULT") end
+      end},
+     {"{env, Var, Default} items expand inside lists",
+      fun() ->
+          true = os:unsetenv("NOISEGATE_TEST_KEYS_DEFAULT"),
+          try with_file("{authorized_keys, [{\"a@host\", \"QUJD\"},\n"
+                         "                   {env, \"NOISEGATE_TEST_KEYS_DEFAULT\", \"c@host R1VG\"}]}.\n", fun(Path) ->
+              {ok, Settings} = noisegate_settings:read_optfile(Path),
+              ?assertEqual([{"a@host", "QUJD"}, "c@host R1VG"],
+                           maps:get("authorized_keys", Settings)),
+              true = os:putenv("NOISEGATE_TEST_KEYS_DEFAULT", "d@host REVH\n"),
+              {ok, Set} = noisegate_settings:read_optfile(Path),
+              ?assertEqual([{"a@host", "QUJD"}, "d@host REVH\n"],
+                           maps:get("authorized_keys", Set))
+          end)
+          after os:unsetenv("NOISEGATE_TEST_KEYS_DEFAULT") end
+      end},
+     {"{env, Var, Default} defaults may nest",
+      fun() ->
+          true = os:unsetenv("NOISEGATE_TEST_NESTED_A"),
+          true = os:unsetenv("NOISEGATE_TEST_NESTED_B"),
+          try with_file("{suite, {env, \"NOISEGATE_TEST_NESTED_A\",\n"
+                         "              {env, \"NOISEGATE_TEST_NESTED_B\", aesgcm_sha256}}}.\n", fun(Path) ->
+              {ok, Settings} = noisegate_settings:read_optfile(Path),
+              ?assertEqual(aesgcm_sha256, maps:get("suite", Settings)),
+              true = os:putenv("NOISEGATE_TEST_NESTED_B", "aesgcm_blake2b"),
+              {ok, Set} = noisegate_settings:read_optfile(Path),
+              ?assertEqual("aesgcm_blake2b", maps:get("suite", Set))
+          end)
+          after os:unsetenv("NOISEGATE_TEST_NESTED_A"),
+                os:unsetenv("NOISEGATE_TEST_NESTED_B") end
+      end}].

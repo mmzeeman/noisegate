@@ -400,8 +400,19 @@ file_key(_) ->
 %% Values of the form `{env, "VAR"}` are read from the OS environment. An
 %% unset or empty variable removes the setting (the default applies); inside
 %% lists, `{env, "VAR"}` items expand in place and missing ones are dropped.
+%% A third element provides a fallback: `{env, "VAR", Default}` expands to
+%% Default when the variable is unset or empty.
 expand_env({env, Var}) ->
     env_value(Var);
+expand_env({env, Var, Default}) ->
+    case env_value(Var) of
+        {ok, Value} ->
+            {ok, Value};
+        missing ->
+            expand_env(Default);
+        {error, _} = Error ->
+            Error
+    end;
 expand_env(Value) when is_list(Value), Value =/= [], not is_integer(hd(Value)) ->
     expand_env_items(Value, []);
 expand_env(Value) ->
