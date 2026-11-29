@@ -58,10 +58,11 @@ parse(Opts, Flags, Env, File)
     of
         {{ok, SenderPolicy}, {ok, ReceiverPolicy}, {ok, Carrier}} ->
             {ok, Carrier#{sender_policy => SenderPolicy,
-                          receiver_policy => ReceiverPolicy}};
-        {{error, Reason}, _, _} -> {error, Reason};
-        {_, {error, Reason}, _} -> {error, Reason};
-        {_, _, {error, _} = Error} -> Error
+                          receiver_policy => ReceiverPolicy}
+            };
+        {{error, _}=Error, _, _} -> Error;
+        {_, {error, _}=Error, _} -> Error;
+        {_, _, {error, _}=Error} -> Error
     end;
 parse(_, _, _, _) ->
     {error, bad_options}.
@@ -122,29 +123,47 @@ add_argument_pairs(_, Acc) ->
     Acc.
 
 environment_settings() ->
-    Keys = ["dir", "key_file", "generate", "authorized_dirs", "authorized_keys",
-            "optfile", "chunk_size", "padding",
-            "compression", "rekey_after", "max_packet", "accept_compression",
-            "max_bytes_without_rekey", "handshake_timeout_ms", "suite",
-            "accept_suites", "max_pending", "send_timeout_ms"],
     lists:foldl(fun(Key, Acc) ->
-                        case os:getenv("NOISEGATE_" ++ string:uppercase(Key)) of
-                            false -> Acc;
+                        EnvKey = "NOISEGATE_" ++ string:uppercase(Key),
+                        case os:getenv(EnvKey, "") of
                             "" -> Acc;
                             Value -> maps:put(Key, Value, Acc)
                         end
-                end, #{}, Keys).
+                end,
+                #{},
+                option_keys()).
 
 key_option_settings(Opts, Flags, Env, File) ->
-    lists:foldl(fun({StringKey, AtomKey}, Acc) ->
-                        case effective(StringKey, Opts, Flags, Env, File, undefined) of
+    lists:foldl(fun(Key, Acc) ->
+                        case effective(Key, Opts, Flags, Env, File, undefined) of
                             undefined -> Acc;
-                            Value -> maps:put(AtomKey, Value, Acc)
+                            Value -> maps:put(option_atom(Key), Value, Acc)
                         end
-                end, #{}, [{"dir", dir}, {"key_file", key_file},
-                           {"generate", generate},
-                           {"authorized_dirs", authorized_dirs},
-                           {"authorized_keys", authorized_keys}]).
+                end,
+                #{},
+                key_option_keys()).
+
+key_option_keys() ->
+    ["dir",
+     "key_file",
+     "generate",
+     "authorized_dirs",
+     "authorized_keys"].
+
+option_keys() ->
+    ["optfile",
+     "chunk_size",
+     "padding",
+     "compression",
+     "rekey_after",
+     "max_packet",
+     "accept_compression",
+     "max_bytes_without_rekey",
+     "handshake_timeout_ms",
+     "suite",
+     "accept_suites",
+     "max_pending",
+     "send_timeout_ms" | key_option_keys()].
 
 effective(Key, Opts, Flags, Env, Default) ->
     case maps:find(option_atom(Key), Opts) of
@@ -195,19 +214,24 @@ option_atom("max_pending") -> max_pending;
 option_atom("send_timeout_ms") -> send_timeout_ms.
 
 policy_layer(Settings) ->
-    lists:foldl(fun({StringKey, AtomKey}, Acc) ->
-                        case setting_find(StringKey, AtomKey, Settings) of
+    lists:foldl(fun(Key, Acc) ->
+                        AtomKey = option_atom(Key),
+                        case setting_find(Key, AtomKey, Settings) of
                             {ok, Value} -> maps:put(AtomKey, Value, Acc);
                             error -> Acc
                         end
-                end, #{},
-                [{"chunk_size", chunk_size},
-                 {"padding", padding},
-                 {"compression", compression},
-                 {"rekey_after", rekey_after},
-                 {"max_packet", max_packet},
-                 {"accept_compression", accept_compression},
-                 {"max_bytes_without_rekey", max_bytes_without_rekey}]).
+                end,
+                #{},
+                policy_keys()).
+
+policy_keys() ->
+    ["chunk_size",
+     "padding",
+     "compression",
+     "rekey_after",
+     "max_packet",
+     "accept_compression",
+     "max_bytes_without_rekey"].
 
 setting_find(StringKey, AtomKey, Settings) ->
     case maps:find(AtomKey, Settings) of
