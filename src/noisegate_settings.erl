@@ -334,11 +334,7 @@ optfile_settings(Opts, Flags, Env) ->
     end.
 
 optfile_path(Opts, Flags, Env) ->
-    %% Only the explicit option and the `-noisegate optfile Path` flag are
-    %% resolved here: they rank above `-noisegate_optfile`, which
-    %% `init_optfile_path/1` consults *before* the `NOISEGATE_OPTFILE`
-    %% environment variable. Passing an empty environment keeps the env layer
-    %% out of this lookup, so the init argument cannot be shadowed by it.
+    % Don't check env here, init comes first.
     case effective("optfile", Opts, Flags, #{}, undefined) of
         undefined ->
             init_optfile_path(Env);
