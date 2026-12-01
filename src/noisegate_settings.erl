@@ -166,19 +166,16 @@ option_keys() ->
      "send_timeout_ms" | key_option_keys()].
 
 effective(Key, Opts, Flags, Env, Default) ->
-    case maps:find(option_atom(Key), Opts) of
+    case setting_find(Key, option_atom(Key), Opts) of
         {ok, Value} -> Value;
         error ->
-            case maps:find(Key, Opts) of
+            case maps:find(Key, Flags) of
                 {ok, Value} -> Value;
                 error ->
-                    case maps:find(Key, Flags) of
+                    case maps:find(Key, Env) of
                         {ok, Value} -> Value;
                         error ->
-                            case maps:find(Key, Env) of
-                                {ok, Value} -> Value;
-                                error -> Default
-                            end
+                            Default
                     end
             end
     end.
@@ -258,7 +255,8 @@ positive_integer(Value) when is_integer(Value), Value > 0 ->
     {ok, Value};
 positive_integer(Value) when is_list(Value); is_binary(Value) ->
     try string:to_integer(to_list(Value)) of
-        {Integer, ""} when Integer > 0 -> {ok, Integer};
+        {Integer, ""} when Integer > 0 ->
+            {ok, Integer};
         _ -> error
     catch
         _:_ -> error
@@ -268,7 +266,8 @@ positive_integer(_) ->
 
 parse_suite(Value) ->
     case suite_atom(Value) of
-        {ok, _} = Ok -> Ok;
+        {ok, _} = Ok ->
+            Ok;
         error ->
             {error, {invalid_setting, suite, Value,
                      "chachapoly_blake2b | aesgcm_sha512 | aesgcm_sha256 | aesgcm_blake2b"}}
@@ -276,16 +275,20 @@ parse_suite(Value) ->
 
 parse_suites(Value) when is_list(Value), Value =/= [], is_atom(hd(Value)) ->
     case lists:all(fun(S) -> suite_atom(S) =/= error end, Value) of
-        true -> {ok, Value};
-        false -> invalid_suites(Value)
+        true ->
+            {ok, Value};
+        false ->
+            invalid_suites(Value)
     end;
 parse_suites(Value) when is_list(Value); is_binary(Value) ->
     Names = [string:trim(Name) || Name <- string:split(to_list(Value), ",", all)],
     case Names =/= [] andalso lists:all(fun(Name) -> Name =/= "" end, Names) of
         true ->
             case [Suite || Name <- Names, {ok, Suite} <- [suite_atom(Name)]] of
-                Suites when length(Suites) =:= length(Names) -> {ok, Suites};
-                _ -> invalid_suites(Value)
+                Suites when length(Suites) =:= length(Names) ->
+                    {ok, Suites};
+                _ ->
+                    invalid_suites(Value)
             end;
         false -> invalid_suites(Value)
     end;
@@ -455,12 +458,9 @@ expand_env({env, Var}) ->
     env_value(Var);
 expand_env({env, Var, Default}) ->
     case env_value(Var) of
-        {ok, Value} ->
-            {ok, Value};
-        missing ->
-            expand_env(Default);
-        {error, _} = Error ->
-            Error
+        {ok, Value} -> {ok, Value};
+        missing -> expand_env(Default);
+        {error, _} = Error -> Error
     end;
 expand_env({file, Path}) ->
     case expand_env(Path) of
@@ -513,8 +513,7 @@ expand_env_items([Item | Rest], Acc) ->
     end.
 
 env_value(Var) when is_list(Var), Var =/= [], is_integer(hd(Var)) ->
-    case os:getenv(Var) of
-        false -> missing;
+    case os:getenv(Var, "") of
         "" -> missing;
         Value -> {ok, Value}
     end;
