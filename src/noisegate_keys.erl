@@ -148,19 +148,35 @@ split_dirs(Str) ->
 -spec key_file_name(opts()) -> file:filename().
 key_file_name(Opts) ->
     case setting(key_file, Opts) of
-        {ok, B} when is_binary(B) ->
-            filename:basename(binary_to_list(B));
-        {ok, L} when is_list(L) ->
-            filename:basename(L);
-        {ok, A} when is_atom(A) ->
-            filename:basename(atom_to_list(A));
-        {ok, Other} ->
-            logger:warning("noisegate_keys: invalid value for key_file: ~0p, using ~ts",
-                           [Other, ?KEY_FILE]),
-            ?KEY_FILE;
+        {ok, Value} ->
+            validate_key_file(Value);
         error ->
             ?KEY_FILE
     end.
+
+validate_key_file(B) when is_binary(B) ->
+    validate_key_file(binary_to_list(B));
+validate_key_file(A) when is_atom(A) ->
+    validate_key_file(atom_to_list(A));
+validate_key_file(L) when is_list(L) ->
+    case L of
+        "" -> invalid_key_file(L);
+        "." -> invalid_key_file(L);
+        ".." -> invalid_key_file(L);
+        _ ->
+            case L =:= filename:basename(L) of
+                true -> L;
+                false -> invalid_key_file(L)
+            end
+    end;
+validate_key_file(Other) ->
+    invalid_key_file(Other).
+
+invalid_key_file(Value) ->
+    logger:warning(
+        "noisegate_keys: invalid value for key_file: ~0p, using ~ts",
+        [Value, ?KEY_FILE]),
+    ?KEY_FILE.
 
 generate_enabled(Opts) ->
     case setting(generate, Opts) of

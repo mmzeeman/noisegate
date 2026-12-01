@@ -631,11 +631,11 @@ key_file_test_() ->
           ?assertMatch({ok, _}, file:read_link_info(Path)),
           ?assertMatch({error, _}, file:read_link_info(filename:join(maps:get(dir, O), "id_x25519")))
       end) end},
-     {"path components are stripped; invalid values warn and fall back",
+     {"path components are flagged; invalid values warn and use default",
       fun() -> with_dir(fun(B) ->
           O = (keyopts(B))#{key_file => "../escape"},
           {ok, _} = noisegate_keys:load_or_generate(<<"a@h">>, O),
-          ?assertMatch({ok, _}, file:read_link_info(filename:join(maps:get(dir, O), "escape"))),
+          ?assertMatch({ok, _}, file:read_link_info(filename:join(maps:get(dir, O), "id_x25519"))),
           {ok, _Logs} = with_log(fun() ->
               O2 = (keyopts(B))#{key_file => 42},
               {ok, _} = noisegate_keys:load_or_generate(<<"a@h">>, O2),
