@@ -655,7 +655,6 @@ maybe_log_unauthorized({initiator, _NetAddress, _Type, _Version}, Result) ->
 maybe_log_unauthorized(_, _) ->
     ok.
 
-
 -spec tick(pid()) -> ok.
 tick(Controller) when is_pid(Controller) ->
     Controller ! tick,
@@ -761,7 +760,7 @@ socket_options(Settings) ->
 node_name(Name, Host) ->
     NameBin = to_binary(Name),
     HostBin = to_binary(Host),
-    <<NameBin/binary, "@", HostBin/binary>>.
+    <<NameBin/binary, $@, HostBin/binary>>.
 
 to_binary(Value) when is_atom(Value) ->
     atom_to_binary(Value, utf8);
@@ -769,3 +768,5 @@ to_binary(Value) when is_binary(Value) ->
     Value;
 to_binary(Value) when is_list(Value) ->
     unicode:characters_to_binary(Value).
+
+

@@ -17,7 +17,6 @@
 %% See the License for the specific language governing permissions and
 %% limitations under the License.
 
-
 -module(noisegate_guests).
 
 % Command line tool to manage the key directory and the authorized directories

@@ -125,9 +125,9 @@ add_argument_pairs(_, Acc) ->
 environment_settings() ->
     lists:foldl(fun(Key, Acc) ->
                         EnvKey = "NOISEGATE_" ++ string:uppercase(Key),
-                        case os:getenv(EnvKey, "") of
-                            "" -> Acc;
-                            Value -> maps:put(Key, Value, Acc)
+                        case env_value(EnvKey) of
+                            {ok, Value} -> maps:put(Key, Value, Acc);
+                            missing -> Acc
                         end
                 end,
                 #{},
@@ -165,6 +165,34 @@ option_keys() ->
      "max_pending",
      "send_timeout_ms" | key_option_keys()].
 
+policy_keys() ->
+    ["chunk_size",
+     "padding",
+     "compression",
+     "rekey_after",
+     "max_packet",
+     "accept_compression",
+     "max_bytes_without_rekey"].
+
+option_atom("dir") -> dir;
+option_atom("generate") -> generate;
+option_atom("authorized_dirs") -> authorized_dirs;
+option_atom("authorized_keys") -> authorized_keys;
+option_atom("key_file") -> key_file;
+option_atom("optfile") -> optfile;
+option_atom("chunk_size") -> chunk_size;
+option_atom("padding") -> padding;
+option_atom("compression") -> compression;
+option_atom("rekey_after") -> rekey_after;
+option_atom("max_packet") -> max_packet;
+option_atom("accept_compression") -> accept_compression;
+option_atom("max_bytes_without_rekey") -> max_bytes_without_rekey;
+option_atom("handshake_timeout_ms") -> handshake_timeout_ms;
+option_atom("suite") -> suite;
+option_atom("accept_suites") -> accept_suites;
+option_atom("max_pending") -> max_pending;
+option_atom("send_timeout_ms") -> send_timeout_ms.
+
 effective(Key, Opts, Flags, Env, Default) ->
     case setting_find(Key, option_atom(Key), Opts) of
         {ok, Value} -> Value;
@@ -191,25 +219,6 @@ effective(Key, Opts, Flags, Env, File, Default) ->
             Value
     end.
 
-option_atom("dir") -> dir;
-option_atom("generate") -> generate;
-option_atom("authorized_dirs") -> authorized_dirs;
-option_atom("authorized_keys") -> authorized_keys;
-option_atom("key_file") -> key_file;
-option_atom("optfile") -> optfile;
-option_atom("chunk_size") -> chunk_size;
-option_atom("padding") -> padding;
-option_atom("compression") -> compression;
-option_atom("rekey_after") -> rekey_after;
-option_atom("max_packet") -> max_packet;
-option_atom("accept_compression") -> accept_compression;
-option_atom("max_bytes_without_rekey") -> max_bytes_without_rekey;
-option_atom("handshake_timeout_ms") -> handshake_timeout_ms;
-option_atom("suite") -> suite;
-option_atom("accept_suites") -> accept_suites;
-option_atom("max_pending") -> max_pending;
-option_atom("send_timeout_ms") -> send_timeout_ms.
-
 policy_layer(Settings) ->
     lists:foldl(fun(Key, Acc) ->
                         AtomKey = option_atom(Key),
@@ -220,15 +229,6 @@ policy_layer(Settings) ->
                 end,
                 #{},
                 policy_keys()).
-
-policy_keys() ->
-    ["chunk_size",
-     "padding",
-     "compression",
-     "rekey_after",
-     "max_packet",
-     "accept_compression",
-     "max_bytes_without_rekey"].
 
 setting_find(StringKey, AtomKey, Settings) ->
     case maps:find(AtomKey, Settings) of
