@@ -1,4 +1,22 @@
-%% Process-free admission control for pending handshakes.
+%% @author Maas-Maarten Zeeman <mmzeeman@xs4all.nl>
+%% @copyright 2026 Maas-Maarten Zeeman
+%% @doc Process-free admission control for pending handshakes.
+%% @end
+
+%% Copyright 2026 Maas-Maarten Zeeman <mmzeeman@xs4all.nl>
+%%
+%% Licensed under the Apache License, Version 2.0 (the "License");
+%% you may not use this file except in compliance with the License.
+%% You may obtain a copy of the License at
+%%
+%%     http://www.apache.org/licenses/LICENSE-2.0
+%%
+%% Unless required by applicable law or agreed to in writing, software
+%% distributed under the License is distributed on an "AS IS" BASIS,
+%% WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+%% See the License for the specific language governing permissions and
+%% limitations under the License.
+
 -module(noisegate_limit).
 
 -export([new/1, acquire/1, release/0, release/1]).

@@ -1,11 +1,28 @@
+%% @author Maas-Maarten Zeeman <mmzeeman@xs4all.nl>
+%% @copyright 2026 Maas-Maarten Zeeman
+%% @doc Key management and peer authorization for the noisegate distribution carrier.
+%% @end
+
+%% Copyright 2026 Maas-Maarten Zeeman <mmzeeman@xs4all.nl>
+%%
+%% Licensed under the Apache License, Version 2.0 (the "License");
+%% you may not use this file except in compliance with the License.
+%% You may obtain a copy of the License at
+%%
+%%     http://www.apache.org/licenses/LICENSE-2.0
+%%
+%% Unless required by applicable law or agreed to in writing, software
+%% distributed under the License is distributed on an "AS IS" BASIS,
+%% WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+%% See the License for the specific language governing permissions and
+%% limitations under the License.
+
 -module(noisegate_keys).
 
-%% Key management and peer authorization for the Noise (X25519) distribution carrier.
-%% 
 %% This module is called while the VM is still booting (from `listen/2`), so it is
 %% made of pure functions and file I/O only: no processes, no ETS, no application
-%% environment. Settings come from an `Opts` map, `-noisegate Key Value` init
-%% arguments, `NOISEGATE_*` environment variables, and defaults (in that order).
+%% environment. All settings come in through the `Opts` map, which the config
+%% loader builds from the optfile and built-in defaults.
 %% 
 %% Node names and keys received from the network are untrusted: they are never
 %% used to build file paths. Authorization is done by parsing the contents of the
@@ -36,14 +53,22 @@
 
 -define(KEY_FILE, "id_x25519").
 -define(AUTHORIZED_SUBDIR, "authorized.d").
+-define(STATIC_FILE, "(authorized_keys)").
 -define(MAX_PUB_FILE, 4096).
 -define(MAX_KEY_FILE, 1024).
 -define(MAX_NAME, 255).
 
 -type node_name() :: atom() | binary() | string().
+%% An authorized key entry: `{Name, Key}` with a base64 (or raw 32-byte) key,
+%% or an authorized line "name base64key [comment]" as a string or binary.
+%% Comments belong in the config file as `%` lines, not in the tuples.
+-type authorized_key() :: {node_name(), string() | binary()} |
+                          string() | binary().
 -type opts() :: #{dir             => file:filename(),
+                  key_file        => file:filename() | string() | binary() | atom(),
                   generate        => boolean(),
                   authorized_dirs => [file:filename()] | string(),
+                  authorized_keys => [authorized_key()] | authorized_key(),
                   keygen          => fun(() -> {binary(), binary()}),
                   node_name       => node_name(),
                   comment         => binary() | string()}.
@@ -52,7 +77,8 @@
                         fingerprint := string(),
                         comment     := binary(),
                         file        := file:filename(),
-                        dir         := file:filename()}.
+                        dir         := file:filename(),
+                        static      => boolean()}.
 -type skipped() :: #{file   := file:filename(),
                      reason := term()}.
 %% The secret is only reachable through secret/1, so that printing or logging
@@ -92,7 +118,9 @@ node_key_dir(NodeName, Opts) ->
     end.
 
 %% Authorized directories: the `authorized_dirs` setting (a list, or a
-%% colon-separated string), defaulting to `<keydir>/authorized.d`.
+%% colon-separated string), defaulting to `<keydir>/authorized.d`. When
+%% `authorized_keys` is set and no directories are configured, the static keys
+%% from the config replace the default directory.
 -spec authorized_dirs(node_name(), opts()) -> [file:filename()].
 authorized_dirs(NodeName, Opts) ->
     case setting(authorized_dirs, Opts) of
@@ -103,11 +131,52 @@ authorized_dirs(NodeName, Opts) ->
         {ok, Bin} when is_binary(Bin) ->
             split_dirs(binary_to_list(Bin));
         _ ->
-            [filename:join(node_key_dir(NodeName, Opts), ?AUTHORIZED_SUBDIR)]
+            case setting(authorized_keys, Opts) of
+                {ok, _} ->
+                    [];
+                error ->
+                    [filename:join(node_key_dir(NodeName, Opts), ?AUTHORIZED_SUBDIR)]
+            end
     end.
 
 split_dirs(Str) ->
     [D || D <- string:split(Str, ":", all), D =/= ""].
+
+%% The name of the identity key file inside the key directory: the `key_file`
+%% setting, defaulting to `id_x25519`. Only the base name is used, so the key
+%% stays inside the key directory.
+-spec key_file_name(opts()) -> file:filename().
+key_file_name(Opts) ->
+    case setting(key_file, Opts) of
+        {ok, Value} ->
+            validate_key_file(Value);
+        error ->
+            ?KEY_FILE
+    end.
+
+validate_key_file(B) when is_binary(B) ->
+    validate_key_file(binary_to_list(B));
+validate_key_file(A) when is_atom(A) ->
+    validate_key_file(atom_to_list(A));
+validate_key_file(L) when is_list(L) ->
+    case L of
+        "" -> invalid_key_file(L);
+        "." -> invalid_key_file(L);
+        ".." -> invalid_key_file(L);
+        _ ->
+            case L =:= filename:basename(L) of
+                true -> L;
+                false -> invalid_key_file(L)
+            end
+    end;
+validate_key_file(Other) ->
+    invalid_key_file(Other).
+
+invalid_key_file(Value) ->
+    logger:warning(
+        "noisegate_keys: invalid value for key_file: ~0p, using ~ts",
+        [Value, ?KEY_FILE]),
+    ?KEY_FILE.
 
 generate_enabled(Opts) ->
     case setting(generate, Opts) of
@@ -125,39 +194,7 @@ generate_enabled(Opts) ->
     end.
 
 setting(Key, Opts) ->
-    case maps:find(Key, Opts) of
-        {ok, _} = Found ->
-            Found;
-        error ->
-            case flag(atom_to_list(Key)) of
-                {ok, _} = Found ->
-                    Found;
-                error ->
-                    env(Key)
-            end
-    end.
-
-%% Each `-noisegate` occurrence is one Key/Value pair; also tolerate several pairs in one group.
-flag(Key) ->
-    case init:get_argument(noisegate) of
-        {ok, Groups} ->
-            case [V || G <- Groups, {K, V} <- pairs(G), K =:= Key] of
-                [V | _] -> {ok, V};
-                [] -> error
-            end;
-        error ->
-            error
-    end.
-
-pairs([K, V | Rest]) -> [{K, V} | pairs(Rest)];
-pairs(_) -> [].
-
-env(Key) ->
-    case os:getenv("NOISEGATE_" ++ string:uppercase(atom_to_list(Key))) of
-        false -> error;
-        "" -> error;
-        V -> {ok, V}
-    end.
+    maps:find(Key, Opts).
 
 %% The local node name, needed for default directories by functions that
 %% have no NodeName argument. TODO: confirm how check_peer/3, add_peer/3 and
@@ -213,7 +250,7 @@ load_or_generate(NodeName, Opts) ->
 
 load_or_generate_1(Name, Opts) ->
     Dir = node_key_dir(Name, Opts),
-    Path = filename:join(Dir, ?KEY_FILE),
+    Path = filename:join(Dir, key_file_name(Opts)),
     case read_key(Path) of
         {ok, Secret} ->
             {ok, key_info(Secret, false)};
@@ -415,14 +452,15 @@ valid_chars(_) ->
 %%
 
 %% Checks a peer announced during a handshake. Touches no files when `Name` is
-%% not a valid node name. Reads the authorized directories fresh on every call.
+%% not a valid node name. Reads the authorized directories and the static
+%% `authorized_keys` entries fresh on every call.
 -spec check_peer(binary(), binary(), opts()) -> allowed | denied | unknown_name.
 check_peer(Name, PublicKey, Opts) ->
     case valid_node_name(Name) of
         false ->
             unknown_name;
         true ->
-            Entries = load_all(dirs_for(Opts)),
+            Entries = static_entries(Opts) ++ load_all(dirs_for(Opts)),
             case [K || #{name := N, key := K} <- Entries, N =:= Name] of
                 [] ->
                     unknown_name;
@@ -520,13 +558,14 @@ remove_peer(Name, Fingerprint, Opts) ->
         {_, [Error | _]} -> Error
     end.
 
-%% Lists the entries of all authorized directories, with the same loader rules as
-%% `check_peer/3`. Returns the entries and the files that were skipped (with the
-%% reason). A directory that is refused (not a directory, writable by
-%% group/other, unreadable) is an error; a missing directory is empty.
+%% Lists the entries of the static `authorized_keys` setting and of all
+%% authorized directories, with the same loader rules as `check_peer/3`.
+%% Returns the entries and the files that were skipped (with the reason). A
+%% directory that is refused (not a directory, writable by group/other,
+%% unreadable) is an error; a missing directory is empty.
 -spec list_peers(opts()) -> {ok, [peer_entry()], [skipped()]} | {error, term()}.
 list_peers(Opts) ->
-    list_peers_1(dirs_for(Opts), [], []).
+    list_peers_1(dirs_for(Opts), [static_entries(Opts)], []).
 
 list_peers_1([], Entries, Skips) ->
     {ok, lists:append(lists:reverse(Entries)), lists:append(lists:reverse(Skips))};
@@ -561,6 +600,86 @@ ensure_dirs_1([{Dir, Mode} | Rest]) ->
         ok -> ensure_dirs_1(Rest);
         {error, Reason} -> {error, {mkdir_failed, Reason, Dir}}
     end.
+
+%%
+%% Static authorized keys
+%%
+
+%% The peer entries of the `authorized_keys` setting: `{Name, Key}` tuples,
+%% authorized lines, or one multi-line string. Parsed like `.pub` files;
+%% malformed entries are skipped with a warning.
+static_entries(Opts) ->
+    case setting(authorized_keys, Opts) of
+        {ok, Value} ->
+            static_entries_1(Value);
+        error ->
+            []
+    end.
+
+static_entries_1(Value) when is_list(Value), Value =/= [], is_integer(hd(Value)) ->
+    static_entries_2([Value]);
+static_entries_1(Value) when is_list(Value) ->
+    static_entries_2(Value);
+static_entries_1(Value) ->
+    static_entries_2([Value]).
+
+static_entries_2(Items) ->
+    Lines = lists:append([static_item(Item) ||
+                             Item <- Items, Item =/= "", Item =/= <<>>]),
+    lists:append([static_entry(Line) || Line <- Lines]).
+
+static_item({Name, Key}) ->
+    case {name_to_binary(Name), key_to_b64(Key)} of
+        {{ok, NameBin}, {ok, KeyBin}} ->
+            [<<NameBin/binary, " ", KeyBin/binary>>];
+        _ ->
+            warn(?STATIC_FILE,
+                 io_lib:format("invalid authorized_keys entry: ~0tp", [{Name, Key}])),
+            []
+    end;
+static_item(Line) when is_binary(Line) ->
+    split_lines(Line);
+static_item(Line) when is_list(Line), Line =/= [], is_integer(hd(Line)) ->
+    case name_to_binary(Line) of
+        {ok, Bin} ->
+            split_lines(Bin);
+        error ->
+            warn(?STATIC_FILE,
+                 io_lib:format("invalid authorized_keys entry: ~0tp", [Line])),
+            []
+    end;
+static_item(Other) ->
+    warn(?STATIC_FILE,
+         io_lib:format("invalid authorized_keys entry: ~0tp", [Other])),
+    [].
+
+split_lines(Bin) ->
+    [Line || Line <- binary:split(Bin, <<"\n">>, [global]), not blank(Line)].
+
+static_entry(Line) ->
+    case parse_entry(Line) of
+        {ok, Name, Key, Comment} ->
+            [#{name => Name, key => Key,
+               fingerprint => binary_to_list(fingerprint(Key)),
+               comment => Comment, file => ?STATIC_FILE, dir => ?STATIC_FILE,
+               static => true}];
+        {error, Why} ->
+            warn(?STATIC_FILE,
+                 io_lib:format("malformed authorized_keys entry: ~p", [Why])),
+            []
+    end.
+
+%% The key of an authorized_keys tuple: base64 text of any of the accepted
+%% text encodings, or a raw 32-byte key.
+key_to_b64(Raw) when is_binary(Raw), byte_size(Raw) =:= 32 ->
+    {ok, base64:encode(Raw)};
+key_to_b64(B64) when is_binary(B64); is_list(B64) ->
+    case name_to_binary(B64) of
+        {ok, Bin} -> {ok, Bin};
+        error -> error
+    end;
+key_to_b64(_) ->
+    error.
 
 %%
 %% Loader

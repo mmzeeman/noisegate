@@ -319,15 +319,8 @@ start_node(Carrier, Root, Suffix, Settings) ->
                 {ok, KeyInfo} = noisegate_keys:load_or_generate(
                                   NodeName, #{dir => Dir, generate => true}),
                 {KeyInfo,
-                 ["-noisegate", "dir", Dir,
-                  "-noisegate", "authorized_dirs", AuthDir,
-                  "-noisegate", "generate", "false",
-                  "-noisegate", "accept_compression", "true",
-                  "-noisegate", "padding", "none", % Not configurable in the benchmark
-                  "-noisegate", "accept_suites", string:join(?SUITES, ","),
-                  "-noisegate", "suite", maps:get(suite, Settings),
-                  "-noisegate", "compression", maps:get(compression, Settings),
-                  "-noisegate", "chunk_size", integer_to_list(maps:get(chunk_size, Settings))]}
+                 ["-noisegate_optfile",
+                  bench_optfile(Name, Root, Dir, AuthDir, Settings)]}
         end,
     Dist = atom_to_list(Carrier),
     Args = ["+S", "4:4",
@@ -348,6 +341,22 @@ start_node(Carrier, Root, Suffix, Settings) ->
         {error, Reason} ->
             error({peer_start_failed, Name, Reason})
     end.
+
+%% The benchmark's per-node settings, written as a noisegate optfile.
+bench_optfile(Name, Root, Dir, AuthDir, Settings) ->
+    Path = filename:join(Root, "noisegate_" ++ atom_to_list(Name) ++ ".cfg"),
+    Terms = [{dir, Dir},
+             {authorized_dirs, [AuthDir]},
+             {generate, false},
+             {accept_compression, true},
+             {padding, none},
+             {accept_suites, [list_to_atom(Suite) || Suite <- ?SUITES]},
+             {suite, list_to_atom(maps:get(suite, Settings))},
+             {compression, maps:get(compression, Settings)},
+             {chunk_size, maps:get(chunk_size, Settings)}],
+    Content = [io_lib:format("~tp.~n", [Term]) || Term <- Terms],
+    ok = file:write_file(Path, unicode:characters_to_binary(Content)),
+    Path.
 
 %% One throwaway certificate shared by both nodes; peers are not verified
 %% because only the cost of the TLS record layer is being measured.
