@@ -11,7 +11,9 @@
          wrong_distribution_protocol/1, logs_do_not_contain_secret_key/1,
          config_restart/1, isolated_settings/1, live_settings/1,
          invalid_settings_start/1, no_key_start/1, missing_optfile_start/1,
+         optfile_cli_precedence_start/1,
          get_value/1, captured_logs/0, ct_data_owner/1]).
+-export([print_startup_suite/0]).
 -export([echo_loop/0, echo_sender/3, send_many/4,
          echo_sender_generated/3,
          watch_node/2, kill_dist_socket/1, distribution_send_timeout/2,
@@ -23,7 +25,8 @@ all() ->
      idle_disconnect_reconnect_and_revocation, max_pending,
      wrong_distribution_protocol, logs_do_not_contain_secret_key,
      config_restart, isolated_settings, live_settings,
-     invalid_settings_start, no_key_start, missing_optfile_start].
+     invalid_settings_start, no_key_start, missing_optfile_start,
+     optfile_cli_precedence_start].
 
 init_per_suite(Config) ->
     _ = os:cmd("epmd -daemon"),
@@ -426,6 +429,58 @@ missing_optfile_start(Config) ->
                Root, "missing_optfile",
                ["-noisegate_optfile", filename:join(Root, "no_such.cfg")]),
     assert_startup_failure_contains(Result, "no_such.cfg").
+
+optfile_cli_precedence_start(Config) ->
+    Root = ?config(case_root, Config),
+    Dir = filename:join(Root, "cli_precedence_dir"),
+    ok = filelib:ensure_dir(filename:join(Dir, "marker")),
+    CliOptfile = write_optfile(Root, "cli_precedence_cli",
+                               [{dir, Dir}, {suite, aesgcm_blake2b}]),
+    EnvOptfile = write_optfile(Root, "cli_precedence_env",
+                               [{dir, Dir}, {suite, aesgcm_sha256}]),
+    Previous = os:getenv("NOISEGATE_OPTFILE"),
+    true = os:putenv("NOISEGATE_OPTFILE", EnvOptfile),
+    try
+        {Status, Output} = start_noisegate_with_args(
+                             Root, "cli_precedence",
+                             ["-noisegate_optfile", CliOptfile,
+                              "-eval", "noisegate_dist_SUITE:print_startup_suite()."]),
+        ?assertEqual(0, Status),
+        ?assertNotEqual(nomatch,
+                        binary:match(Output, <<"STARTUP_SUITE=aesgcm_blake2b">>))
+    after
+        case Previous of
+            false -> os:unsetenv("NOISEGATE_OPTFILE");
+            OldValue -> os:putenv("NOISEGATE_OPTFILE", OldValue)
+        end
+    end.
+
+print_startup_suite() ->
+    print_startup_suite(erlang:monotonic_time(millisecond) + 10000).
+
+print_startup_suite(Deadline) ->
+    case ets:info(noisegate_dist_config) of
+        undefined ->
+            await_startup_suite(Deadline);
+        _ ->
+            case ets:lookup(noisegate_dist_config, suite) of
+                [{suite, Suite}] ->
+                    io:format("~nSTARTUP_SUITE=~0tp~n", [Suite]),
+                    halt(0);
+                [] ->
+                    await_startup_suite(Deadline)
+            end
+    end.
+
+await_startup_suite(Deadline) ->
+    case erlang:monotonic_time(millisecond) >= Deadline of
+        true ->
+            io:format("~nSTARTUP_SUITE=timeout~n"),
+            halt(1);
+        false ->
+            timer:sleep(100),
+            print_startup_suite(Deadline)
+    end.
 
 start_noisegate_with_args(_Root, Suffix, ExtraArgs) ->
     Name = list_to_atom("noisegate_start_" ++ Suffix ++ "_" ++

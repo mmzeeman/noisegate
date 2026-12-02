@@ -555,7 +555,8 @@ keys_opts(O, Node) ->
                     true -> WithAuth;
                     false -> WithAuth#{authorized_dirs => env_value("NOISEGATE_AUTHORIZED_DIRS")}
                 end,
-    drop_empty(WithAuth1#{node_name => case Node of
+    drop_empty(WithAuth1#{key_file => env_value("NOISEGATE_KEY_FILE"),
+                          node_name => case Node of
                                            undefined -> node_for(O);
                                            _ -> Node
                                        end}).

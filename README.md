@@ -297,8 +297,16 @@ All Noisegate distribution settings live in a single configuration file,
 in the same spirit as `-ssl_dist_optfile` for TLS distribution. Point to
 it with a `-noisegate_optfile Path` argument or the `NOISEGATE_OPTFILE`
 environment variable; when both are supplied, the command-line argument
-wins. Without a configuration file the built-in defaults apply. The
-file uses Erlang term syntax: one `{Key, Value}.` tuple per setting
+wins. Without a configuration file the built-in defaults apply.
+
+Earlier versions also accepted individual distribution settings as
+`-noisegate Key Value` command-line arguments and as matching
+`NOISEGATE_KEY` environment variables. Both mechanisms have been
+removed: the configuration file is the only place where distribution
+settings are configured, and environment variables are only read as
+`{env, ...}` inputs while expanding it.
+
+The file uses Erlang term syntax: one `{Key, Value}.` tuple per setting
 (native terms and their string forms are both accepted):
 
     %% /etc/noisegate/noisegate.cfg
