@@ -545,16 +545,35 @@ env_set(Var) ->
 keys_opts(O, Node) ->
     Base = case maps:find(dir, O) of
                {ok, D} -> #{dir => D};
-               error -> #{}
+               error -> env_dir()
            end,
     WithAuth = case maps:find(authorized_dir, O) of
                    {ok, Dirs} -> Base#{authorized_dirs => Dirs};
                    error -> Base
                end,
-    WithAuth#{node_name => case Node of
-                               undefined -> node_for(O);
-                               _ -> Node
-                           end}.
+    WithAuth1 = case maps:is_key(authorized_dirs, WithAuth) of
+                    true -> WithAuth;
+                    false -> WithAuth#{authorized_dirs => env_value("NOISEGATE_AUTHORIZED_DIRS")}
+                end,
+    drop_empty(WithAuth1#{node_name => case Node of
+                                           undefined -> node_for(O);
+                                           _ -> Node
+                                       end}).
+
+env_dir() ->
+    case env_value("NOISEGATE_DIR") of
+        D when D =/= "" -> #{dir => D};
+        _ -> #{}
+    end.
+
+env_value(Var) ->
+    case os:getenv(Var) of
+        false -> "";
+        Value -> Value
+    end.
+
+drop_empty(Opts) ->
+    maps:filter(fun(_, V) -> V =/= "" end, Opts).
 
 fail(Code, Reason) ->
     throw({fail, Code, format_reason(Reason)}).

@@ -643,12 +643,9 @@ key_file_test_() ->
               ok
           end)
       end) end},
-     {"NOISEGATE_KEY_FILE env is honored",
+     {"an unset key_file uses the default",
       fun() -> with_dir(fun(B) ->
-          true = os:putenv("NOISEGATE_KEY_FILE", "env_x25519"),
-          try
-              O = keyopts(B),
-              {ok, _} = noisegate_keys:load_or_generate(<<"a@h">>, O),
-              ?assertMatch({ok, _}, file:read_link_info(filename:join(maps:get(dir, O), "env_x25519")))
-          after os:unsetenv("NOISEGATE_KEY_FILE") end
+          O = keyopts(B),
+          {ok, _} = noisegate_keys:load_or_generate(<<"a@h">>, O),
+          ?assertMatch({ok, _}, file:read_link_info(filename:join(maps:get(dir, O), "id_x25519")))
       end) end}].

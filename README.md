@@ -156,16 +156,19 @@ connection to succeed.
 
 ### 4. Configure and start (on each machine)
 
-Put the options in the release's `vm.args` (or pass them as `erl`
-flags):
+Put all Noisegate settings in a configuration file and point to it with
+`-noisegate_optfile` (see [Configuration file](#configuration-file));
+this is also the easiest route for Kubernetes and Docker setups. For
+the walkthrough, a minimal optfile per machine is enough:
 
-    -name alice@alice.example.com
-    -proto_dist noisegate
-    -noisegate dir /var/lib/noisegate/alice
+    %% /etc/noisegate/noisegate.cfg
+    {dir, "/var/lib/noisegate/alice"}.
 
-Alternatively, put all settings in a configuration file and point to it
-with `-noisegate_optfile` (see [Configuration file](#configuration-file));
-this is the easiest route for Kubernetes and Docker setups.
+Start the node with:
+
+    erl -name alice@alice.example.com \
+        -proto_dist noisegate \
+        -noisegate_optfile /etc/noisegate/noisegate.cfg
 
 `authorized_dirs` defaults to `<dir>/authorized.d`, which is where
 `noisegate_guests` writes. The distribution port is chosen dynamically
@@ -223,12 +226,12 @@ connection, call `net_kernel:disconnect/1` on the node itself.
 `noisegate_dist` is loaded before applications start; it does not depend on the
 `noisegate` application or application environment. Make `noisegate`, `enoise`, and
 all dependencies available on the boot code path with `-pa` or `ERL_LIBS`.
-For example, from the project directory:
+For example, from the project directory, with all settings in a
+configuration file (see [Configuration file](#configuration-file)):
 
     erl -pa _build/default/lib/*/ebin -proto_dist noisegate \
         -name a@127.0.0.1 \
-        -noisegate dir /var/lib/noisegate/a \
-        -noisegate authorized_dirs /var/lib/noisegate/a/authorized.d
+        -noisegate_optfile /etc/noisegate/noisegate.cfg
 
 The other node needs its own `dir` and authorized directory containing the
 first node's public authorization line, and vice versa. Generate/export public
@@ -242,21 +245,17 @@ replace it.
 With a release, put these options in `vm.args`:
 
     -proto_dist noisegate
-    -noisegate dir /var/lib/noisegate/a
-    -noisegate authorized_dirs /var/lib/noisegate/a/authorized.d
+    -noisegate_optfile /etc/noisegate/noisegate.cfg
 
 ## Carrier settings
 
-Values can be provided as `-noisegate Key Value` arguments, through matching
-`NOISEGATE_KEY` environment variables, or in a configuration file (see the next
-section). Explicit options take precedence over flags, flags over environment,
-environment over the configuration file, and the configuration file over
-defaults. Invalid values make distribution startup fail with the setting name
-and accepted values.
+All settings come from a single configuration file (see the next section);
+otherwise built-in defaults apply. Invalid values make distribution startup
+fail with the setting name and accepted values.
 
 The distribution module's `childspecs/0` starts `noisegate_dist_sup` under
 `net_sup` before `net_kernel` and before applications are started. The supervisor
-parses settings once from startup flags and environment without using the
+parses settings once from the optfile without using the
 `noisegate` application or application environment. Since the node name is not
 available when its `noisegate_dist_config` child first starts, `listen/2` supplies
 the name and the config process loads the corresponding key before opening the
@@ -283,8 +282,8 @@ This follows the `inet_tls_dist` startup pattern: the carrier exports
 `childspecs/0`, the distribution supervisor starts before `net_kernel`, and
 runtime readers consult ETS settings. The difference is that TLS
 loads server/client settings from `-ssl_dist_optfile` in its supervisor, while
-Noisegate combines `-noisegate` flags, `NOISEGATE_*` values,
-`-noisegate_optfile` settings and defaults, then waits
+Noisegate loads its settings from `-noisegate_optfile` (with built-in
+defaults for omitted settings), then waits
 until `listen/2` supplies the node name before loading the identity key.
 Transport policy options include `chunk_size`, `padding`, `compression`,
 `rekey_after`, `max_packet`, `accept_compression`, and
@@ -294,13 +293,12 @@ Transport policy options include `chunk_size`, `padding`, `compression`,
 
 ## Configuration file
 
-For containers and orchestrated environments, all settings can live in a
-single configuration file, in the same spirit as `-ssl_dist_optfile` for
-TLS distribution. Point to it with a `-noisegate_optfile Path` flag, a
-`-noisegate optfile Path` flag, or the `NOISEGATE_OPTFILE` environment
-variable (in that order of preference, after the `optfile` option). The
-file uses Erlang term syntax: one `{Key, Value}.` tuple per setting, with
-the same keys and value forms as the flags and environment variables
+All Noisegate distribution settings live in a single configuration file,
+in the same spirit as `-ssl_dist_optfile` for TLS distribution. Point to
+it with a `-noisegate_optfile Path` argument or the `NOISEGATE_OPTFILE`
+environment variable; when both are supplied, the command-line argument
+wins. Without a configuration file the built-in defaults apply. The
+file uses Erlang term syntax: one `{Key, Value}.` tuple per setting
 (native terms and their string forms are both accepted):
 
     %% /etc/noisegate/noisegate.cfg
@@ -314,6 +312,10 @@ Start the node with:
 
     erl -proto_dist noisegate -noisegate_optfile /etc/noisegate/noisegate.cfg
         -name alice@alice.example.com
+
+or with the environment variable:
+
+    NOISEGATE_OPTFILE=/etc/noisegate/noisegate.cfg
 
 A missing or unreadable file, or a malformed term, fails distribution
 startup; `%` starts a comment. The file is read through
@@ -399,6 +401,95 @@ with the ConfigMap containing everything except the private key:
 The identity key file name can also be configured with `key_file`
 (default `id_x25519`); only the base name is used, so the key stays inside
 the key directory.
+
+### Docker
+
+Mount the configuration file and the identity/authorization files, then
+point to the configuration with `NOISEGATE_OPTFILE` or
+`-noisegate_optfile`:
+
+    docker run -d \
+        -v noisegate-config:/etc/noisegate:ro \
+        -v noisegate-data:/var/lib/noisegate \
+        -v noisegate-keys:/run/secrets/noisegate:ro \
+        myorg/noisegate-node
+
+with the optfile referencing the mounted files (for example Docker
+Secrets at `/run/secrets/noisegate/`):
+
+    %% /etc/noisegate/noisegate.cfg (mounted read-only)
+    {dir, "/var/lib/noisegate"}.
+    {key_file, "id_x25519"}.
+
+    {suite, aesgcm_blake2b}.
+    {chunk_size, 16384}.
+    {compression, {zlib, 256}}.
+    {accept_compression, true}.
+
+    {authorized_keys,
+        {file, "/run/secrets/noisegate/authorized_keys"}}.
+
+The identity key lives in the `/var/lib/noisegate` volume; it is generated
+on first start unless `{generate, false}.` is configured and the key is
+provisioned out of band.
+
+### Kubernetes
+
+Keep non-secret configuration in a ConfigMap and secret material (the
+private identity key and the authorized keys) in Secrets, then expose
+both to the container through volume mounts:
+
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: noisegate-config
+    data:
+      noisegate.cfg: |
+        {dir, "/var/lib/noisegate"}.
+        {key_file, "id_x25519"}.
+        {suite, aesgcm_blake2b}.
+        {authorized_keys, {file, "/run/secrets/noisegate/authorized_keys"}}.
+    ---
+    apiVersion: v1
+    kind: Secret
+    metadata:
+      name: noisegate-identity
+    stringData:
+      id_x25519: <base64 private identity key>
+    ---
+    apiVersion: v1
+    kind: Secret
+    metadata:
+      name: noisegate-authorized-keys
+    stringData:
+      authorized_keys: |
+        alice@alice.default.svc.cluster.local pWEtzDwNCbr6YlNjYNPIh931+jJTcN7GY5RZI0danWA=
+        bob@bob.default.svc.cluster.local gNpF3uHlBFLX8TKhZYmJBfMotlbNUfXTbcifHD7stVc=
+
+The pod mounts the ConfigMap at `/etc/noisegate`, the identity Secret at
+`/var/lib/noisegate`, and the authorized-keys Secret at
+`/run/secrets/noisegate`, and starts the node with
+`-noisegate_optfile /etc/noisegate/noisegate.cfg` (in `vm.args` or the
+command args):
+
+    spec:
+      containers:
+        - name: erlang-node
+          args: ["erl", "-noshell", "-proto_dist", "noisegate",
+                 "-noisegate_optfile", "/etc/noisegate/noisegate.cfg", ...]
+          volumeMounts:
+            - {name: config, mountPath: /etc/noisegate, readOnly: true}
+            - {name: identity, mountPath: /var/lib/noisegate}
+            - {name: authorized, mountPath: /run/secrets/noisegate, readOnly: true}
+      volumes:
+        - {name: config, configMap: {name: noisegate-config}}
+        - {name: identity, secret: {secretName: noisegate-identity}}
+        - {name: authorized, secret: {secretName: noisegate-authorized-keys}}
+
+Noisegate itself knows nothing about Docker or Kubernetes: it only reads
+the configuration file, the identity key, and the authorized-key material
+from the paths configured in the optfile, so any secret-store or volume
+mechanism that provides files works the same way.
 
 ## Managing guests with noisegate_guests
 
@@ -676,19 +767,20 @@ returned an error refuses all further input.
 
 ### Policies and defaults
 
-Settings are layered, highest first: Opts > `-noisegate` flag > env > default
-(`noisegate_protocol:sender_policy/1` and `receiver_policy/1` take the layers as
-maps; invalid values are rejected with an error naming the allowed values).
+Settings come from the optfile; omitted settings fall back to the defaults
+(`noisegate_protocol:sender_policy/1` and `receiver_policy/1` validate the
+settings map; invalid values are rejected with an error naming the allowed
+values).
 
-| Setting | Values | Default | Flag example |
+| Setting | Values | Default | Optfile example |
 |---|---|---|---|
-| `chunk_size` | 1..65518 | 65518 | `-noisegate chunk_size 16384` |
-| `padding` | `none`, `{bucket, N}` (round the plaintext up to a multiple of N, N <= 65519), `{fixed, N}` (every frame plaintext is N bytes, 4 <= N <= 65519; chunks are capped at N-3) | `{bucket, 1400}` | `-noisegate padding bucket:512` |
-| `compression` | `none`, `{zlib, MinSize}` (chunks of at least MinSize bytes, only used if strictly smaller) | `none` | `-noisegate compression zlib:256` |
-| `rekey_after` | `never` or any of `{frames, N}`, `{bytes, B}`, `{ms, T}` | `[{bytes, 1073741824}]` | `-noisegate rekey_after bytes:1073741824,ms:3600000` |
-| `max_packet` (receiver) | bytes of one reassembled packet; checked while reassembling | 67108864 | `-noisegate max_packet N` |
-| `accept_compression` (receiver) | `true`/`false` | `false` | `-noisegate accept_compression true` |
-| `max_bytes_without_rekey` (receiver) | integer or `infinity` | `infinity` | |
+| `chunk_size` | 1..65518 | 65518 | `{chunk_size, 16384}.` |
+| `padding` | `none`, `{bucket, N}` (round the plaintext up to a multiple of N, N <= 65519), `{fixed, N}` (every frame plaintext is N bytes, 4 <= N <= 65519; chunks are capped at N-3) | `{bucket, 1400}` | `{padding, {bucket, 512}}.` |
+| `compression` | `none`, `{zlib, MinSize}` (chunks of at least MinSize bytes, only used if strictly smaller) | `none` | `{compression, {zlib, 256}}.` |
+| `rekey_after` | `never` or any of `{frames, N}`, `{bytes, B}`, `{ms, T}` | `[{bytes, 1073741824}]` | `{rekey_after, [{bytes, 1073741824}, {ms, 3600000}]}.` |
+| `max_packet` (receiver) | bytes of one reassembled packet; checked while reassembling | 67108864 | `{max_packet, 67108864}.` |
+| `accept_compression` (receiver) | `true`/`false` | `false` | `{accept_compression, true}.` |
+| `max_bytes_without_rekey` (receiver) | integer or `infinity` | `infinity` | `{max_bytes_without_rekey, 1073741824}.` |
 
 Padding limits the effective chunk size to `N - 3` for fixed padding and
 `(65519 div N) * N - 3` for bucket padding, if smaller than `chunk_size`.

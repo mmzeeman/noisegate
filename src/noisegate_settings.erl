@@ -1,6 +1,6 @@
 %% @author Maas-Maarten Zeeman <mmzeeman@xs4all.nl>
 %% @copyright 2026 Maas-Maarten Zeeman
-%% @doc Parsing and loading settings via cli and config file.
+%% @doc Parsing and loading settings from an Erlang-term optfile.
 %% @end
 
 %% Copyright 2026 Maas-Maarten Zeeman <mmzeeman@xs4all.nl>
@@ -19,42 +19,33 @@
 
 -module(noisegate_settings).
 
--export([parse/0, parse/1, parse/3, parse/4, read_optfile/1]).
+-export([parse/0, parse/1, read_optfile/1]).
 
 -spec parse() -> {ok, map()} | {error, term()}.
 parse() ->
     parse(#{}).
 
+%% The `optfile` option selects the file to parse directly, taking precedence
+%% over the `-noisegate_optfile` argument and the `NOISEGATE_OPTFILE`
+%% environment variable.
 -spec parse(map()) -> {ok, map()} | {error, term()}.
 parse(Opts) when is_map(Opts) ->
-    Flags = argument_settings(),
-    Env = environment_settings(),
-    case optfile_settings(Opts, Flags, Env) of
+    case optfile_settings(Opts) of
         {ok, File} ->
-            parse(Opts, Flags, Env, File);
+            settings(File);
         {error, _} = Error ->
             Error
     end;
 parse(_) ->
     {error, bad_options}.
 
--spec parse(map(), map(), map()) -> {ok, map()} | {error, term()}.
-parse(Opts, Flags, Env)
-  when is_map(Opts), is_map(Flags), is_map(Env) ->
-    parse(Opts, Flags, Env, #{});
-parse(_, _, _) ->
-    {error, bad_options}.
-
-%% The fourth layer holds the settings of a `-noisegate_optfile` config file
-%% (string keys), with the lowest precedence above the defaults.
--spec parse(map(), map(), map(), map()) -> {ok, map()} | {error, term()}.
-parse(Opts, Flags, Env, File)
-  when is_map(Opts), is_map(Flags), is_map(Env), is_map(File) ->
-    Layers = [policy_layer(Opts), policy_layer(Flags), policy_layer(Env),
-              policy_layer(File)],
-    case {noisegate_protocol:sender_policy(Layers),
-          noisegate_protocol:receiver_policy(Layers),
-          carrier_values(Opts, Flags, Env, File)}
+%% The optfile is authoritative; omitted settings fall back to the built-in
+%% defaults. The returned map keeps the structure expected by
+%% `noisegate_dist_config`.
+settings(File) ->
+    case {noisegate_protocol:sender_policy(policy_settings(File)),
+          noisegate_protocol:receiver_policy(policy_settings(File)),
+          carrier_values(File)}
     of
         {{ok, SenderPolicy}, {ok, ReceiverPolicy}, {ok, Carrier}} ->
             {ok, Carrier#{sender_policy => SenderPolicy,
@@ -63,29 +54,26 @@ parse(Opts, Flags, Env, File)
         {{error, _}=Error, _, _} -> Error;
         {_, {error, _}=Error, _} -> Error;
         {_, _, {error, _}=Error} -> Error
-    end;
-parse(_, _, _, _) ->
-    {error, bad_options}.
+    end.
 
-carrier_values(Opts, Flags, Env, File) ->
+carrier_values(File) ->
     Values = [{handshake_timeout_ms,
-               effective("handshake_timeout_ms", Opts, Flags, Env, File, "5000"),
+               file_value("handshake_timeout_ms", File, "5000"),
                5000, "a positive integer"},
               {send_timeout_ms,
-               effective("send_timeout_ms", Opts, Flags, Env, File, "30000"),
+               file_value("send_timeout_ms", File, "30000"),
                30000, "a positive integer"},
               {max_pending,
-               effective("max_pending", Opts, Flags, Env, File, "64"),
+               file_value("max_pending", File, "64"),
                64, "a positive integer"}],
     case parse_positive_values(Values, #{}) of
         {ok, Parsed} ->
-            case parse_suite(effective("suite", Opts, Flags, Env, File,
-                                       "aesgcm_sha512")) of
+            case parse_suite(file_value("suite", File, "aesgcm_sha512")) of
                 {ok, Suite} ->
-                    case parse_suites(effective("accept_suites", Opts, Flags,
-                                                Env, File, "aesgcm_sha512")) of
+                    case parse_suites(file_value("accept_suites", File,
+                                                 "aesgcm_sha512")) of
                         {ok, AcceptSuites} ->
-                            KeyOptions = key_option_settings(Opts, Flags, Env, File),
+                            KeyOptions = key_option_settings(File),
                             HsOpts = Parsed#{suite => Suite,
                                              accept_suites => AcceptSuites},
                             {ok, #{suite => Suite,
@@ -102,42 +90,11 @@ carrier_values(Opts, Flags, Env, File) ->
         {error, _} = Error -> Error
     end.
 
-argument_settings() ->
-    case init:get_argument(noisegate) of
-        {ok, Groups} ->
-            lists:foldl(fun add_argument_group/2, #{}, Groups);
-        error ->
-            #{}
-    end.
-
-add_argument_group(Group, Acc) ->
-    add_argument_pairs(Group, Acc).
-
-add_argument_pairs([Key, Value | Rest], Acc) ->
-    Acc1 = case maps:is_key(Key, Acc) of
-               true -> Acc;
-               false -> maps:put(Key, Value, Acc)
-           end,
-    add_argument_pairs(Rest, Acc1);
-add_argument_pairs(_, Acc) ->
-    Acc.
-
-environment_settings() ->
+key_option_settings(File) ->
     lists:foldl(fun(Key, Acc) ->
-                        EnvKey = "NOISEGATE_" ++ string:uppercase(Key),
-                        case env_value(EnvKey) of
-                            {ok, Value} -> maps:put(Key, Value, Acc);
-                            missing -> Acc
-                        end
-                end,
-                #{},
-                option_keys()).
-
-key_option_settings(Opts, Flags, Env, File) ->
-    lists:foldl(fun(Key, Acc) ->
-                        case effective(Key, Opts, Flags, Env, File, undefined) of
-                            undefined -> Acc;
-                            Value -> maps:put(option_atom(Key), Value, Acc)
+                        case maps:find(Key, File) of
+                            {ok, Value} -> maps:put(option_atom(Key), Value, Acc);
+                            error -> Acc
                         end
                 end,
                 #{},
@@ -150,20 +107,15 @@ key_option_keys() ->
      "authorized_dirs",
      "authorized_keys"].
 
-option_keys() ->
-    ["optfile",
-     "chunk_size",
-     "padding",
-     "compression",
-     "rekey_after",
-     "max_packet",
-     "accept_compression",
-     "max_bytes_without_rekey",
-     "handshake_timeout_ms",
-     "suite",
-     "accept_suites",
-     "max_pending",
-     "send_timeout_ms" | key_option_keys()].
+policy_settings(File) ->
+    lists:foldl(fun(Key, Acc) ->
+                        case maps:find(Key, File) of
+                            {ok, Value} -> maps:put(option_atom(Key), Value, Acc);
+                            error -> Acc
+                        end
+                end,
+                #{},
+                policy_keys()).
 
 policy_keys() ->
     ["chunk_size",
@@ -179,7 +131,6 @@ option_atom("generate") -> generate;
 option_atom("authorized_dirs") -> authorized_dirs;
 option_atom("authorized_keys") -> authorized_keys;
 option_atom("key_file") -> key_file;
-option_atom("optfile") -> optfile;
 option_atom("chunk_size") -> chunk_size;
 option_atom("padding") -> padding;
 option_atom("compression") -> compression;
@@ -193,48 +144,8 @@ option_atom("accept_suites") -> accept_suites;
 option_atom("max_pending") -> max_pending;
 option_atom("send_timeout_ms") -> send_timeout_ms.
 
-effective(Key, Opts, Flags, Env, Default) ->
-    case setting_find(Key, option_atom(Key), Opts) of
-        {ok, Value} -> Value;
-        error ->
-            case maps:find(Key, Flags) of
-                {ok, Value} -> Value;
-                error ->
-                    case maps:find(Key, Env) of
-                        {ok, Value} -> Value;
-                        error ->
-                            Default
-                    end
-            end
-    end.
-
-effective(Key, Opts, Flags, Env, File, Default) ->
-    case effective(Key, Opts, Flags, Env, undefined) of
-        undefined ->
-            case maps:find(Key, File) of
-                {ok, Value} -> Value;
-                error -> Default
-            end;
-        Value ->
-            Value
-    end.
-
-policy_layer(Settings) ->
-    lists:foldl(fun(Key, Acc) ->
-                        AtomKey = option_atom(Key),
-                        case setting_find(Key, AtomKey, Settings) of
-                            {ok, Value} -> maps:put(AtomKey, Value, Acc);
-                            error -> Acc
-                        end
-                end,
-                #{},
-                policy_keys()).
-
-setting_find(StringKey, AtomKey, Settings) ->
-    case maps:find(AtomKey, Settings) of
-        {ok, _} = Found -> Found;
-        error -> maps:find(StringKey, Settings)
-    end.
+file_value(Key, File, Default) ->
+    maps:get(Key, File, Default).
 
 parse_positive_values([], Acc) ->
     {ok, Acc};
@@ -322,47 +233,46 @@ to_list(Value) when is_list(Value) ->
 %% Config file (-noisegate_optfile)
 %%
 
-%% Locates the config file: the `optfile` option, a `-noisegate optfile Path`
-%% flag, a `-noisegate_optfile Path` flag, or `NOISEGATE_OPTFILE`, in that
-%% order.
-optfile_settings(Opts, Flags, Env) ->
-    case optfile_path(Opts, Flags, Env) of
+%% Locates the config file: the `optfile` option, a `-noisegate_optfile Path`
+%% argument, or the `NOISEGATE_OPTFILE` environment variable, in that order.
+optfile_settings(Opts) ->
+    case optfile_path(Opts) of
         undefined ->
             {ok, #{}};
         Path ->
             read_optfile(Path)
     end.
 
-optfile_path(Opts, Flags, Env) ->
-    % Don't check env here, init comes first.
-    case effective("optfile", Opts, Flags, #{}, undefined) of
-        undefined ->
-            init_optfile_path(Env);
-        Path ->
-            Path
+optfile_path(Opts) ->
+    case maps:find(optfile, Opts) of
+        {ok, Path} ->
+            Path;
+        error ->
+            init_optfile_path()
     end.
 
-init_optfile_path(Env) ->
+init_optfile_path() ->
     case init:get_argument(noisegate_optfile) of
         {ok, Groups} ->
             case [P || G <- Groups, P <- G] of
-                [] -> env_optfile(Env);
+                [] -> env_optfile();
                 [Path | _] -> Path
             end;
         error ->
-            env_optfile(Env)
+            env_optfile()
     end.
 
-env_optfile(Env) ->
-    case maps:find("optfile", Env) of
-        {ok, Path} -> Path;
-        error -> undefined
+env_optfile() ->
+    case os:getenv("NOISEGATE_OPTFILE") of
+        false -> undefined;
+        "" -> undefined;
+        Path -> Path
     end.
 
 %% Reads a config file in the spirit of `-ssl_dist_optfile`: Erlang term
 %% syntax, one `{Key, Value}` tuple per setting, for example `{suite,
 %% aesgcm_blake2b}.` or `{authorized_keys, [{"a@h", "base64key"}]}.`. Values
-%% accept the native terms and the string forms used by flags and env.
+%% accept the native terms and their string forms.
 %%
 %% The file is read through `erl_prim_loader:read_file/1`, like
 %% `-ssl_dist_optfile`, so it can live in an archive or be fetched by a

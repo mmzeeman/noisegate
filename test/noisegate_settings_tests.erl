@@ -3,71 +3,110 @@
 -include_lib("eunit/include/eunit.hrl").
 
 defaults_test() ->
-    {ok, Settings} = noisegate_settings:parse(#{}, #{}, #{}),
+    true = os:unsetenv("NOISEGATE_OPTFILE"),
+    {ok, Settings} = noisegate_settings:parse(),
     ?assertEqual(aesgcm_sha512, maps:get(suite, Settings)),
     ?assertEqual([aesgcm_sha512], maps:get(accept_suites, Settings)),
     ?assertEqual(5000, maps:get(handshake_timeout_ms,
                                 maps:get(hs_opts, Settings))),
     ?assertEqual(30000, maps:get(send_timeout_ms, Settings)),
-    ?assertEqual(64, maps:get(max_pending, Settings)).
-
-precedence_test() ->
-    Opts = #{suite => aesgcm_sha256, chunk_size => 8192, dir => "/opts"},
-    Flags = #{"suite" => "aesgcm_blake2b",
-              "chunk_size" => "4096",
-              "dir" => "/flags"},
-    Env = #{"suite" => "chachapoly_blake2b",
-            "chunk_size" => "2048",
-            "dir" => "/env"},
-    {ok, Settings} = noisegate_settings:parse(Opts, Flags, Env),
-    ?assertEqual(aesgcm_sha256, maps:get(suite, Settings)),
-    ?assertEqual(8192,
+    ?assertEqual(64, maps:get(max_pending, Settings)),
+    ?assertEqual(#{}, maps:get(key_options, Settings)),
+    ?assertEqual(65518,
                  maps:get(chunk_size, maps:get(sender_policy, Settings))),
-    ?assertEqual("/opts", maps:get(dir, maps:get(key_options, Settings))).
-
-flag_over_environment_test() ->
-    {ok, Settings} =
-        noisegate_settings:parse(#{}, #{"suite" => "aesgcm_sha256"},
-                               #{"suite" => "aesgcm_blake2b"}),
-    ?assertEqual(aesgcm_sha256, maps:get(suite, Settings)).
+    ?assertEqual(67108864,
+                 maps:get(max_packet, maps:get(receiver_policy, Settings))).
 
 invalid_suite_names_allowed_values_test() ->
-    ?assertMatch({error, {invalid_setting, suite, "foo",
-                          "chachapoly_blake2b | aesgcm_sha512 | aesgcm_sha256 | aesgcm_blake2b"}},
-                 noisegate_settings:parse(#{suite => "foo"}, #{}, #{})).
+    with_file("{suite, foo}.\n", fun(Path) ->
+        ?assertMatch({error, {invalid_setting, suite, foo,
+                              "chachapoly_blake2b | aesgcm_sha512 | aesgcm_sha256 | aesgcm_blake2b"}},
+                     noisegate_settings:parse(#{optfile => Path}))
+    end).
 
 invalid_positive_setting_names_allowed_values_test() ->
-    ?assertEqual({error, {invalid_setting, max_pending, "zero",
-                          "a positive integer"}},
-                 noisegate_settings:parse(#{}, #{"max_pending" => "zero"}, #{})).
+    with_file("{max_pending, zero}.\n", fun(Path) ->
+        ?assertEqual({error, {invalid_setting, max_pending, zero,
+                              "a positive integer"}},
+                     noisegate_settings:parse(#{optfile => Path}))
+    end).
 
-optfile_layer_test_() ->
-    [{"file layer provides settings above the defaults",
+optfile_selection_test_() ->
+    [{"parse(#{optfile => Path}) reads the file",
       fun() ->
-          File = #{"suite" => "aesgcm_blake2b", "chunk_size" => 16384,
-                   "dir" => "/optfile", "authorized_keys" => Keys = [{"a@h", "QUJD"}]},
-          {ok, Settings} = noisegate_settings:parse(#{}, #{}, #{}, File),
-          ?assertEqual(aesgcm_blake2b, maps:get(suite, Settings)),
-          ?assertEqual(16384,
-                       maps:get(chunk_size, maps:get(sender_policy, Settings))),
-          ?assertEqual("/optfile", maps:get(dir, maps:get(key_options, Settings))),
-          ?assertEqual(Keys, maps:get(authorized_keys, maps:get(key_options, Settings)))
+          with_file("{suite, aesgcm_blake2b}.\n", fun(Path) ->
+              {ok, Settings} = noisegate_settings:parse(#{optfile => Path}),
+              ?assertEqual(aesgcm_blake2b, maps:get(suite, Settings))
+          end)
       end},
-     {"explicit options, flags and env override the file",
+     {"NOISEGATE_OPTFILE selects the file",
       fun() ->
-          File = #{"suite" => "aesgcm_blake2b", "chunk_size" => 16384},
-          {ok, S1} = noisegate_settings:parse(#{suite => aesgcm_sha256}, #{}, #{}, File),
-          ?assertEqual(aesgcm_sha256, maps:get(suite, S1)),
-          {ok, S2} = noisegate_settings:parse(#{}, #{"chunk_size" => "4096"}, #{}, File),
-          ?assertEqual(4096, maps:get(chunk_size, maps:get(sender_policy, S2))),
-          {ok, S3} = noisegate_settings:parse(#{}, #{}, #{"suite" => "chachapoly_blake2b"}, File),
-          ?assertEqual(chachapoly_blake2b, maps:get(suite, S3))
+          with_file("{suite, aesgcm_blake2b}.\n", fun(Path) ->
+              true = os:putenv("NOISEGATE_OPTFILE", Path),
+              try
+                  {ok, Settings} = noisegate_settings:parse(),
+                  ?assertEqual(aesgcm_blake2b, maps:get(suite, Settings))
+              after os:unsetenv("NOISEGATE_OPTFILE") end
+          end)
       end},
-     {"file values are validated like the other layers",
+     {"an explicit optfile option wins over NOISEGATE_OPTFILE",
       fun() ->
-          ?assertEqual({error, {invalid_setting, suite, "foo",
-                                "chachapoly_blake2b | aesgcm_sha512 | aesgcm_sha256 | aesgcm_blake2b"}},
-                       noisegate_settings:parse(#{}, #{}, #{}, #{"suite" => "foo"}))
+          with_file("{suite, aesgcm_blake2b}.\n", fun(Path) ->
+              with_file("{suite, aesgcm_sha256}.\n", fun(EnvPath) ->
+                  true = os:putenv("NOISEGATE_OPTFILE", EnvPath),
+                  try
+                      {ok, Settings} = noisegate_settings:parse(#{optfile => Path}),
+                      ?assertEqual(aesgcm_blake2b, maps:get(suite, Settings))
+                  after os:unsetenv("NOISEGATE_OPTFILE") end
+              end)
+          end)
+      end},
+     {"a missing optfile fails distribution startup",
+      fun() ->
+          true = os:unsetenv("NOISEGATE_OPTFILE"),
+          ?assertMatch({error, {bad_optfile, "/noisegate/no/such/file.cfg", not_found}},
+                       noisegate_settings:parse(#{optfile => "/noisegate/no/such/file.cfg"}))
+      end},
+     {"an empty NOISEGATE_OPTFILE is ignored and defaults apply",
+      fun() ->
+          true = os:putenv("NOISEGATE_OPTFILE", ""),
+          try
+              {ok, Settings} = noisegate_settings:parse(),
+              ?assertEqual(aesgcm_sha512, maps:get(suite, Settings))
+          after os:unsetenv("NOISEGATE_OPTFILE") end
+      end}].
+
+key_options_test_() ->
+    [{"key options come from the optfile and defaults are omitted",
+      fun() ->
+          with_file("{dir, \"/keys\"}.\n"
+                    "{key_file, \"custom_x25519\"}.\n"
+                    "{generate, false}.\n"
+                    "{authorized_dirs, [\"/a\", \"/b\"]}.\n"
+                    "{authorized_keys, [{\"a@h\", \"QUJD\"}]}.\n",
+                    fun(Path) ->
+              {ok, Settings} = noisegate_settings:parse(#{optfile => Path}),
+              ?assertEqual(#{dir => "/keys",
+                             key_file => "custom_x25519",
+                             generate => false,
+                             authorized_dirs => ["/a", "/b"],
+                             authorized_keys => [{"a@h", "QUJD"}]},
+                           maps:get(key_options, Settings))
+          end)
+      end},
+     {"string key names and values are accepted",
+      fun() ->
+          with_file("{\"dir\", <<\"/keys\">>}.\n", fun(Path) ->
+              {ok, Settings} = noisegate_settings:parse(#{optfile => Path}),
+              ?assertEqual(#{dir => <<"/keys">>}, maps:get(key_options, Settings))
+          end)
+      end},
+     {"an invalid key name is rejected",
+      fun() ->
+          with_file("{suite, aesgcm_sha256}.\n{123, x}.\n", fun(Path) ->
+              ?assertMatch({error, {bad_optfile, _, {invalid_key, 123}}},
+                           noisegate_settings:parse(#{optfile => Path}))
+          end)
       end}].
 
 read_optfile_test_() ->
