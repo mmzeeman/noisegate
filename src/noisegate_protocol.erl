@@ -27,8 +27,8 @@
     hello_header/1,
     hello/2,
     parse_hello_header/2,
-    parse_reply_header/1,
-    parse_msg3_prefix/1,
+    parse_reply_header/2,
+    parse_msg3_prefix/2,
     reply_ok/1,
     reply_reject/1,
     msg3_frame/1,
@@ -38,8 +38,12 @@
     noise_name/1,
     suite_id/1,
     suite_atom/1,
+    suite_curve/1,
+    msg1_length/1,
+    msg2_length/1,
+    msg3_length/1,
     known_suites/0,
-    limits/0
+    limits/1
 ]).
 
 %% Transport framing (see the TRANSPORT FRAMING section at the bottom).
@@ -61,6 +65,7 @@
     sender/0,
     receiver/0,
     pending/0,
+    suite/0,
     sender_policy/0,
     receiver_policy/0,
     rx_event/0,
@@ -71,55 +76,134 @@
 -define(HELLO_MAGIC, <<"NSGT">>).
 -define(VERSION, 1).
 -define(HELLO_HEADER_SIZE, 8).
--define(MSG1_LENGTH, 32).
 -define(MAX_FRAME_LENGTH, 16#ffff).
 -define(MIN_NAME_LENGTH, 3).
 -define(MAX_NAME_LENGTH, 255).
 
--type suite() :: chachapoly_blake2b | aesgcm_sha512 | aesgcm_sha256 | aesgcm_blake2b.
+-type suite() :: chachapoly_blake2b | aesgcm_sha512 | aesgcm_sha256 | aesgcm_blake2b
+               | aesgcm_sha512_448 | chachapoly_blake2b_448 | aesgcm_blake2b_448
+               | aesgcm_sha512_p384 | chachapoly_blake2b_p384 | aesgcm_blake2b_p384
+               | aesgcm_sha512_p521 | chachapoly_blake2b_p521 | aesgcm_blake2b_p521
+               | aesgcm_sha512_bp384 | chachapoly_blake2b_bp384 | aesgcm_blake2b_bp384
+               | aesgcm_sha512_bp512 | chachapoly_blake2b_bp512 | aesgcm_blake2b_bp512.
+
+-type curve() :: noisegate_curves:curve().
 
 -spec known_suites() -> [suite()].
-known_suites() -> [chachapoly_blake2b, aesgcm_sha512, aesgcm_sha256, aesgcm_blake2b].
+known_suites() ->
+    [chachapoly_blake2b, aesgcm_sha512, aesgcm_sha256, aesgcm_blake2b,
+     aesgcm_sha512_448, chachapoly_blake2b_448, aesgcm_blake2b_448,
+     aesgcm_sha512_p384, chachapoly_blake2b_p384, aesgcm_blake2b_p384,
+     aesgcm_sha512_p521, chachapoly_blake2b_p521, aesgcm_blake2b_p521,
+     aesgcm_sha512_bp384, chachapoly_blake2b_bp384, aesgcm_blake2b_bp384,
+     aesgcm_sha512_bp512, chachapoly_blake2b_bp512, aesgcm_blake2b_bp512].
 
--spec suite_id(suite()) -> 1..4.
-suite_id(chachapoly_blake2b) -> 1;
-suite_id(aesgcm_sha512) -> 2;
-suite_id(aesgcm_sha256) -> 3;
-suite_id(aesgcm_blake2b) -> 4.
+%% The position in `known_suites()' is the suite ID sent in the hello header;
+%% the IDs are stable and never reused.
+-spec suite_id(suite()) -> 1..19.
+suite_id(Suite) ->
+    suite_index(Suite) + 1.
 
--spec suite_atom(1..4) -> suite().
-suite_atom(1) -> chachapoly_blake2b;
-suite_atom(2) -> aesgcm_sha512;
-suite_atom(3) -> aesgcm_sha256;
-suite_atom(4) -> aesgcm_blake2b.
+-spec suite_atom(1..19) -> suite().
+suite_atom(Id) when Id >= 1, Id =< 19 ->
+    lists:nth(Id, known_suites()).
+
+suite_index(Suite) ->
+    {Index, _} = lists:foldl(
+                   fun(_S, {_, Found} = Acc) when Found =/= undefined -> Acc;
+                      (S, {I, undefined}) when S =:= Suite -> {I, I};
+                      (_, {I, undefined}) -> {I + 1, undefined}
+                   end, {0, undefined}, known_suites()),
+    Index.
+
+%% The suite table: `{Curve, Cipher, Hash}' per suite. The curve tokens are
+%% owned by `noisegate_curves'; the curves `448', `P384', `P521', `BP384' and
+%% `BP512' are herrie-specific, they are not standard Noise DH functions.
+-spec suite_spec(suite()) -> {curve(), herrie_cipher_state:noise_cipher(),
+                              herrie_sym_state:noise_hash()}.
+suite_spec(chachapoly_blake2b) -> {dh25519, 'ChaChaPoly', blake2b};
+suite_spec(aesgcm_sha512) -> {dh25519, 'AESGCM', sha512};
+suite_spec(aesgcm_sha256) -> {dh25519, 'AESGCM', sha256};
+suite_spec(aesgcm_blake2b) -> {dh25519, 'AESGCM', blake2b};
+suite_spec(aesgcm_sha512_448) -> {dh448, 'AESGCM', sha512};
+suite_spec(chachapoly_blake2b_448) -> {dh448, 'ChaChaPoly', blake2b};
+suite_spec(aesgcm_blake2b_448) -> {dh448, 'AESGCM', blake2b};
+suite_spec(aesgcm_sha512_p384) -> {dhp384, 'AESGCM', sha512};
+suite_spec(chachapoly_blake2b_p384) -> {dhp384, 'ChaChaPoly', blake2b};
+suite_spec(aesgcm_blake2b_p384) -> {dhp384, 'AESGCM', blake2b};
+suite_spec(aesgcm_sha512_p521) -> {dhp521, 'AESGCM', sha512};
+suite_spec(chachapoly_blake2b_p521) -> {dhp521, 'ChaChaPoly', blake2b};
+suite_spec(aesgcm_blake2b_p521) -> {dhp521, 'AESGCM', blake2b};
+suite_spec(aesgcm_sha512_bp384) -> {dhbp384, 'AESGCM', sha512};
+suite_spec(chachapoly_blake2b_bp384) -> {dhbp384, 'ChaChaPoly', blake2b};
+suite_spec(aesgcm_blake2b_bp384) -> {dhbp384, 'AESGCM', blake2b};
+suite_spec(aesgcm_sha512_bp512) -> {dhbp512, 'AESGCM', sha512};
+suite_spec(chachapoly_blake2b_bp512) -> {dhbp512, 'ChaChaPoly', blake2b};
+suite_spec(aesgcm_blake2b_bp512) -> {dhbp512, 'AESGCM', blake2b}.
+
+-spec suite_curve(suite()) -> curve().
+suite_curve(Suite) ->
+    {Curve, _, _} = suite_spec(Suite),
+    Curve.
 
 -spec noise_name(suite()) -> binary().
-noise_name(chachapoly_blake2b) -> <<"Noise_XX_25519_ChaChaPoly_BLAKE2b">>;
-noise_name(aesgcm_sha512) -> <<"Noise_XX_25519_AESGCM_SHA512">>;
-noise_name(aesgcm_sha256) -> <<"Noise_XX_25519_AESGCM_SHA256">>;
-noise_name(aesgcm_blake2b) -> <<"Noise_XX_25519_AESGCM_BLAKE2b">>.
+noise_name(Suite) ->
+    {Curve, Cipher, Hash} = suite_spec(Suite),
+    iolist_to_binary(["Noise_XX_", noisegate_curves:token(Curve), "_",
+                      atom_to_list(Cipher), "_", hash_token(Hash)]).
 
--spec hello_header(1..4) -> <<_:64>>.
+hash_token(blake2b) -> "BLAKE2b";
+hash_token(sha512) -> "SHA512";
+hash_token(sha256) -> "SHA256".
+
+%% The empty-payload XX message lengths of a suite: message 1 is the ephemeral
+%% public key, message 2 adds the encrypted responder static key, message 3 the
+%% encrypted initiator static key; each encrypted part carries a 16-byte tag,
+%% the name payload adds its two-byte length prefix.
+-spec msg1_length(suite()) -> pos_integer().
+msg1_length(Suite) ->
+    noisegate_curves:dhpklen(suite_curve(Suite)).
+
+-spec msg2_length(suite()) -> {pos_integer(), pos_integer()}.
+msg2_length(Suite) ->
+    Base = 2 * msg1_length(Suite) + 32,
+    {Base + 2 + ?MIN_NAME_LENGTH, Base + 2 + ?MAX_NAME_LENGTH}.
+
+-spec msg3_length(suite()) -> {pos_integer(), pos_integer()}.
+msg3_length(Suite) ->
+    Base = msg1_length(Suite) + 32,
+    {Base + 2 + ?MIN_NAME_LENGTH, Base + 2 + ?MAX_NAME_LENGTH}.
+
+-spec hello_header(1..19) -> <<_:64>>.
 hello_header(SuiteId) ->
     _ = suite_atom(SuiteId),
-    <<?HELLO_MAGIC/binary, ?VERSION:8, SuiteId:8, ?MSG1_LENGTH:16>>.
+    <<?HELLO_MAGIC/binary, ?VERSION:8, SuiteId:8, (msg1_length(suite_atom(SuiteId))):16>>.
 
--spec hello(1..4, binary()) -> binary().
-hello(SuiteId, Msg1) when is_binary(Msg1), byte_size(Msg1) =:= ?MSG1_LENGTH ->
-    <<(hello_header(SuiteId))/binary, Msg1/binary>>.
+-spec hello(1..19, binary()) -> binary().
+hello(SuiteId, Msg1) when is_binary(Msg1) ->
+    case byte_size(Msg1) =:= msg1_length(suite_atom(SuiteId)) of
+        true ->
+            <<(hello_header(SuiteId))/binary, Msg1/binary>>;
+        false ->
+            erlang:error(bad_msg1_length)
+    end.
 
 -spec parse_hello_header(binary(), [byte()]) ->
-          {ok, suite(), 32} | {reject, 1} | {reject, 2} | {error, bad_hello_header}.
+          {ok, suite(), pos_integer()} | {reject, 1} | {reject, 2} | {error, bad_hello_header}.
 parse_hello_header(<<"NSGT", ?VERSION:8, SuiteId:8, Msg1Len:16>>, AcceptedIds)
-  when SuiteId >= 1 andalso SuiteId =< 4
+  when SuiteId >= 1 andalso SuiteId =< 19
        andalso is_list(AcceptedIds) ->
     case lists:member(SuiteId, AcceptedIds) of
         false ->
             {reject, 2};
-        true when Msg1Len =:= ?MSG1_LENGTH ->
-            {ok, suite_atom(SuiteId), Msg1Len};
         true ->
-            {error, bad_hello_header}
+            Suite = suite_atom(SuiteId),
+            case Msg1Len =:= msg1_length(Suite) of
+                true ->
+                    {ok, Suite, Msg1Len};
+                false ->
+                    {error, bad_hello_header}
+            end
     end;
 parse_hello_header(<<"NSGT", Version:8, _SuiteId:8, _Msg1Len:16>>, _AcceptedIds)
   when Version =/= ?VERSION ->
@@ -132,36 +216,36 @@ parse_hello_header(_, _) ->
     {error, bad_hello_header}.
 
 %% Parses the eight-byte responder header. Successful message lengths must be
-%% within the message-2 bounds in `limits/0`; rejection statuses must have length
+%% within the message-2 bounds of `Suite`; rejection statuses must have length
 %% zero.
--spec parse_reply_header(binary()) ->
+-spec parse_reply_header(binary(), suite()) ->
           {ok, 1..16#ffff} |
           {error, unsupported_version | unsupported_suite | bad_reply_header}.
-parse_reply_header(<<"NSGT", ?VERSION:8, 0:8, Msg2Len:16>>) ->
-    {Min, Max} = maps:get(msg2_length, limits()),
+parse_reply_header(<<"NSGT", ?VERSION:8, 0:8, Msg2Len:16>>, Suite) ->
+    {Min, Max} = msg2_length(Suite),
     case Msg2Len >= Min andalso Msg2Len =< Max of
         true -> {ok, Msg2Len};
         false -> {error, bad_reply_header}
     end;
-parse_reply_header(<<"NSGT", ?VERSION:8, Status:8, 0:16>>)
+parse_reply_header(<<"NSGT", ?VERSION:8, Status:8, 0:16>>, _Suite)
   when Status =:= 1 ->
     {error, unsupported_version};
-parse_reply_header(<<"NSGT", ?VERSION:8, Status:8, 0:16>>)
+parse_reply_header(<<"NSGT", ?VERSION:8, Status:8, 0:16>>, _Suite)
   when Status =:= 2 ->
     {error, unsupported_suite};
-parse_reply_header(_) ->
+parse_reply_header(_, _) ->
     {error, bad_reply_header}.
 
 %% Parses the two-byte message-3 length prefix, requiring the length to fit the
-%% message-3 bounds in `limits/0`.
--spec parse_msg3_prefix(binary()) -> {ok, 1..16#ffff} | {error, bad_msg3_length}.
-parse_msg3_prefix(<<Len:16>>) ->
-    {Min, Max} = maps:get(msg3_length, limits()),
+%% message-3 bounds of `Suite`.
+-spec parse_msg3_prefix(binary(), suite()) -> {ok, 1..16#ffff} | {error, bad_msg3_length}.
+parse_msg3_prefix(<<Len:16>>, Suite) ->
+    {Min, Max} = msg3_length(Suite),
     case Len >= Min andalso Len =< Max of
         true -> {ok, Len};
         false -> {error, bad_msg3_length}
     end;
-parse_msg3_prefix(_) ->
+parse_msg3_prefix(_, _) ->
     {error, bad_msg3_length}.
 
 -spec reply_ok(binary()) -> binary().
@@ -199,16 +283,19 @@ decode_name(<<Len:16, Name:Len/binary>>) ->
 decode_name(_) ->
     {error, bad_payload}.
 
-%% Empty-payload XX messages are 32, 96, and 64 bytes; the name payload is
-%% encrypted in messages 2 and 3, adding its two-byte length and name bytes.
--spec limits() -> map().
-limits() ->
+%% Empty-payload XX message lengths per suite; the name payload is encrypted
+%% in messages 2 and 3, adding its two-byte length and name bytes.
+-spec limits(suite()) -> map().
+limits(Suite) ->
+    {Msg2Min, Msg2Max} = msg2_length(Suite),
+    {Msg3Min, Msg3Max} = msg3_length(Suite),
+    Msg1Len = msg1_length(Suite),
     #{hello_header_bytes => ?HELLO_HEADER_SIZE,
       min_name_length => ?MIN_NAME_LENGTH,
       max_name_length => ?MAX_NAME_LENGTH,
-      msg1_length => {?MSG1_LENGTH, ?MSG1_LENGTH},
-      msg2_length => {96 + 2 + ?MIN_NAME_LENGTH, 96 + 2 + ?MAX_NAME_LENGTH},
-      msg3_length => {64 + 2 + ?MIN_NAME_LENGTH, 64 + 2 + ?MAX_NAME_LENGTH}}.
+      msg1_length => {Msg1Len, Msg1Len},
+      msg2_length => {Msg2Min, Msg2Max},
+      msg3_length => {Msg3Min, Msg3Max}}.
 
 %%% ==================================================================
 %%% TRANSPORT FRAMING

@@ -180,8 +180,7 @@ parse_suite(Value) ->
         {ok, _} = Ok ->
             Ok;
         error ->
-            {error, {invalid_setting, suite, Value,
-                     "chachapoly_blake2b | aesgcm_sha512 | aesgcm_sha256 | aesgcm_blake2b"}}
+            {error, {invalid_setting, suite, Value, allowed_suites()}}
     end.
 
 parse_suites(Value) when is_list(Value), Value =/= [], is_atom(hd(Value)) ->
@@ -206,23 +205,30 @@ parse_suites(Value) when is_list(Value); is_binary(Value) ->
 parse_suites(Value) ->
     invalid_suites(Value).
 
-suite_atom(chachapoly_blake2b) -> {ok, chachapoly_blake2b};
-suite_atom(aesgcm_sha512) -> {ok, aesgcm_sha512};
-suite_atom(aesgcm_sha256) -> {ok, aesgcm_sha256};
-suite_atom(aesgcm_blake2b) -> {ok, aesgcm_blake2b};
-suite_atom("chachapoly_blake2b") -> {ok, chachapoly_blake2b};
-suite_atom("aesgcm_sha512") -> {ok, aesgcm_sha512};
-suite_atom("aesgcm_sha256") -> {ok, aesgcm_sha256};
-suite_atom("aesgcm_blake2b") -> {ok, aesgcm_blake2b};
-suite_atom(<<"chachapoly_blake2b">>) -> {ok, chachapoly_blake2b};
-suite_atom(<<"aesgcm_sha512">>) -> {ok, aesgcm_sha512};
-suite_atom(<<"aesgcm_sha256">>) -> {ok, aesgcm_sha256};
-suite_atom(<<"aesgcm_blake2b">>) -> {ok, aesgcm_blake2b};
-suite_atom(_) -> error.
+%% Accepts a suite atom or its name as a string or binary. The names are
+%% looked up without creating atoms.
+suite_atom(Suite) when is_atom(Suite) ->
+    case lists:member(Suite, noisegate_protocol:known_suites()) of
+        true -> {ok, Suite};
+        false -> error
+    end;
+suite_atom(Value) when is_list(Value); is_binary(Value) ->
+    Bin = unicode:characters_to_binary(Value),
+    case [Suite || Suite <- noisegate_protocol:known_suites(),
+                   atom_to_binary(Suite, utf8) =:= Bin] of
+        [Suite] -> {ok, Suite};
+        _ -> error
+    end;
+suite_atom(_) ->
+    error.
+
+allowed_suites() ->
+    lists:flatten(lists:join(" | ", [atom_to_list(S) || S <- noisegate_protocol:known_suites()])).
 
 invalid_suites(Value) ->
     {error, {invalid_setting, accept_suites, Value,
-             "comma-separated suite names from chachapoly_blake2b, aesgcm_sha512, aesgcm_sha256, aesgcm_blake2b"}}.
+             "comma-separated suite names from " ++
+                 lists:join(", ", [atom_to_list(S) || S <- noisegate_protocol:known_suites()])}}.
 
 to_list(Value) when is_binary(Value) ->
     unicode:characters_to_list(Value);

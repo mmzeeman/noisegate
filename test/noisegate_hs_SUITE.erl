@@ -4,6 +4,21 @@
 -include_lib("common_test/include/ct.hrl").
 -include_lib("eunit/include/eunit.hrl").
 
+%% One test per herrie suite on the five additional curves. Adding a suite
+%% later means adding one entry to this list and one wrapper function below.
+-define(CURVE_HANDSHAKE_TESTS,
+        [handshake_448_AESGCM_SHA512_test, handshake_448_ChaChaPoly_BLAKE2b_test,
+         handshake_448_AESGCM_BLAKE2b_test,
+         handshake_P384_AESGCM_SHA512_test, handshake_P384_ChaChaPoly_BLAKE2b_test,
+         handshake_P384_AESGCM_BLAKE2b_test,
+         handshake_P521_AESGCM_SHA512_test, handshake_P521_ChaChaPoly_BLAKE2b_test,
+         handshake_P521_AESGCM_BLAKE2b_test,
+         handshake_BP384_AESGCM_SHA512_test, handshake_BP384_ChaChaPoly_BLAKE2b_test,
+         handshake_BP384_AESGCM_BLAKE2b_test,
+         handshake_BP512_AESGCM_SHA512_test, handshake_BP512_ChaChaPoly_BLAKE2b_test,
+         handshake_BP512_AESGCM_BLAKE2b_test]).
+
+
 -export([all/0, init_per_suite/1, end_per_suite/1]).
 -export([success_chachapoly_blake2b/1, success_aesgcm_sha512/1,
          success_aesgcm_sha256/1, success_aesgcm_blake2b/1,
@@ -13,6 +28,16 @@
          message2_name_mismatch/1, suite_mismatch/1, bad_magic_and_timeout/1,
          tampered_flights/1, flight1_sent_before_reply/1,
          logs_do_not_contain_secret_key/1, max_pending/1]).
+-export([handshake_448_AESGCM_SHA512_test/1, handshake_448_AESGCM_BLAKE2b_test/1,
+         handshake_448_ChaChaPoly_BLAKE2b_test/1,
+         handshake_P384_AESGCM_SHA512_test/1, handshake_P384_AESGCM_BLAKE2b_test/1,
+         handshake_P384_ChaChaPoly_BLAKE2b_test/1,
+         handshake_P521_AESGCM_SHA512_test/1, handshake_P521_AESGCM_BLAKE2b_test/1,
+         handshake_P521_ChaChaPoly_BLAKE2b_test/1,
+         handshake_BP384_AESGCM_SHA512_test/1, handshake_BP384_AESGCM_BLAKE2b_test/1,
+         handshake_BP384_ChaChaPoly_BLAKE2b_test/1,
+         handshake_BP512_AESGCM_SHA512_test/1, handshake_BP512_AESGCM_BLAKE2b_test/1,
+         handshake_BP512_ChaChaPoly_BLAKE2b_test/1]).
 
 all() ->
     [success_chachapoly_blake2b, success_aesgcm_sha512,
@@ -22,7 +47,7 @@ all() ->
      known_key_claiming_other_name,
      message2_name_mismatch, suite_mismatch, bad_magic_and_timeout,
      tampered_flights, flight1_sent_before_reply,
-     logs_do_not_contain_secret_key, max_pending].
+     logs_do_not_contain_secret_key, max_pending] ++ ?CURVE_HANDSHAKE_TESTS.
 
 init_per_suite(Config) ->
     Root = filename:join("/tmp", "noisegate_hs_" ++
@@ -55,12 +80,11 @@ success(Suite, Config) ->
     reset_authorizations(Config),
     require_suite(Suite),
     authorize_both(Config),
-    IName = ?config(i_name, Config),
-    RName = ?config(r_name, Config),
-    IKeys = ?config(i_keys, Config),
-    RKeys = ?config(r_keys, Config),
-    IAuth = ?config(i_auth, Config),
-    RAuth = ?config(r_auth, Config),
+    run_handshake(?config(i_name, Config), ?config(i_keys, Config), ?config(i_auth, Config),
+                  ?config(r_name, Config), ?config(r_keys, Config), ?config(r_auth, Config),
+                  Suite).
+
+run_handshake(IName, IKeys, IAuth, RName, RKeys, RAuth, Suite) ->
     IOpts = initiator_opts(IName, IAuth, Suite),
     ROpts = responder_opts(RName, RAuth, Suite),
     {Pid, Listen, Port} = start_responder(RName, RKeys, ROpts),
@@ -84,6 +108,82 @@ success(Suite, Config) ->
     gen_tcp:close(Socket),
     gen_tcp:close(Listen),
     ok.
+
+%%% Handshake tests for the five additional curves, one per herrie suite.
+
+handshake_448_AESGCM_SHA512_test(Config) ->
+    success_curve(dh448, aesgcm_sha512_448, Config).
+
+handshake_448_AESGCM_BLAKE2b_test(Config) ->
+    success_curve(dh448, aesgcm_blake2b_448, Config).
+
+handshake_448_ChaChaPoly_BLAKE2b_test(Config) ->
+    success_curve(dh448, chachapoly_blake2b_448, Config).
+
+handshake_P384_AESGCM_SHA512_test(Config) ->
+    success_curve(dhp384, aesgcm_sha512_p384, Config).
+
+handshake_P384_AESGCM_BLAKE2b_test(Config) ->
+    success_curve(dhp384, aesgcm_blake2b_p384, Config).
+
+handshake_P384_ChaChaPoly_BLAKE2b_test(Config) ->
+    success_curve(dhp384, chachapoly_blake2b_p384, Config).
+
+handshake_P521_AESGCM_SHA512_test(Config) ->
+    success_curve(dhp521, aesgcm_sha512_p521, Config).
+
+handshake_P521_AESGCM_BLAKE2b_test(Config) ->
+    success_curve(dhp521, aesgcm_blake2b_p521, Config).
+
+handshake_P521_ChaChaPoly_BLAKE2b_test(Config) ->
+    success_curve(dhp521, chachapoly_blake2b_p521, Config).
+
+handshake_BP384_AESGCM_SHA512_test(Config) ->
+    success_curve(dhbp384, aesgcm_sha512_bp384, Config).
+
+handshake_BP384_AESGCM_BLAKE2b_test(Config) ->
+    success_curve(dhbp384, aesgcm_blake2b_bp384, Config).
+
+handshake_BP384_ChaChaPoly_BLAKE2b_test(Config) ->
+    success_curve(dhbp384, chachapoly_blake2b_bp384, Config).
+
+handshake_BP512_AESGCM_SHA512_test(Config) ->
+    success_curve(dhbp512, aesgcm_sha512_bp512, Config).
+
+handshake_BP512_AESGCM_BLAKE2b_test(Config) ->
+    success_curve(dhbp512, aesgcm_blake2b_bp512, Config).
+
+handshake_BP512_ChaChaPoly_BLAKE2b_test(Config) ->
+    success_curve(dhbp512, chachapoly_blake2b_bp512, Config).
+
+success_curve(Curve, Suite, Config) ->
+    require_suite(Suite),
+    require_curve(Curve),
+    Root = ?config(root, Config),
+    Tag = noisegate_curves:token(Curve) ++ "_" ++ atom_to_list(Suite),
+    IName = <<"init_curve@host">>,
+    RName = <<"resp_curve@host">>,
+    IKeys = curve_identity(Root, "initiator_" ++ Tag, IName, Curve),
+    RKeys = curve_identity(Root, "responder_" ++ Tag, RName, Curve),
+    IAuth = filename:join([Root, "initiator_" ++ Tag, "authorized.d"]),
+    RAuth = filename:join([Root, "responder_" ++ Tag, "authorized.d"]),
+    ok = add_peer(RName, noisegate_keys:public(RKeys), IAuth, Curve),
+    ok = add_peer(IName, noisegate_keys:public(IKeys), RAuth, Curve),
+    try
+        run_handshake(IName, IKeys, IAuth, RName, RKeys, RAuth, Suite)
+    after
+        file:del_dir_r(filename:join(Root, "initiator_" ++ Tag)),
+        file:del_dir_r(filename:join(Root, "responder_" ++ Tag))
+    end,
+    ok.
+
+require_curve(Curve) ->
+    case crypto:generate_key(ecdh, noisegate_curves:crypto_curve(Curve)) of
+        {Pub, _} when is_binary(Pub) ->
+            ok;
+        _ ->
+            ct:skip(io_lib:format("OTP crypto lacks curve ~ts", [noisegate_curves:token(Curve)]))
+    end.
 
 reset_authorizations(Config) ->
     [case file:del_dir_r(Dir) of
@@ -349,6 +449,11 @@ identity(Root, Label, Name) ->
     {ok, Keys} = noisegate_keys:load_or_generate(Name, #{dir => Dir}),
     {Keys, Auth}.
 
+curve_identity(Root, Label, Name, Curve) ->
+    Dir = filename:join(Root, Label),
+    {ok, Keys} = noisegate_keys:load_or_generate(Name, #{dir => Dir, curve => Curve}),
+    Keys.
+
 authorize_both(Config) ->
     IName = ?config(i_name, Config),
     RName = ?config(r_name, Config),
@@ -361,6 +466,12 @@ add_peer(Name, Public, AuthDir) ->
     {ok, _Path} = noisegate_keys:add_peer(Name, Public,
                                         #{authorized_dirs => [AuthDir],
                                           node_name => Name}),
+    ok.
+
+add_peer(Name, Public, AuthDir, Curve) ->
+    {ok, _Path} = noisegate_keys:add_peer(Name, Public,
+                                        #{authorized_dirs => [AuthDir],
+                                          node_name => Name, curve => Curve}),
     ok.
 
 initiator_opts(Name, AuthDir, Suite) ->

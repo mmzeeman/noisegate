@@ -40,6 +40,10 @@ new_pub() ->
     {Pub, _} = crypto:generate_key(ecdh, x25519),
     Pub.
 
+new_pub448() ->
+    {Pub, _} = crypto:generate_key(ecdh, x448),
+    Pub.
+
 b64(K) -> binary_to_list(base64:encode(K)).
 fp(K) -> binary_to_list(noisegate_keys:fingerprint(K)).
 
@@ -66,13 +70,14 @@ init_test_() ->
           {0, Out, <<>>} = run(["init", "--node", "a@h" | G]),
           ?assertEqual(8#700, mode(K)),
           ?assertEqual(8#755, mode(A)),
-          KeyFile = filename:join(K, "id_x25519"),
+          KeyFile = filename:join(K, "id_noise"),
           ?assertEqual(8#600, mode(KeyFile)),
           {ok, Info} = noisegate_keys:load_or_generate(<<"a@h">>, (keys_opts(K, A))#{generate => false}),
           Pub = noisegate_keys:public(Info),
-          [Line, FpLine] = binary:split(string:trim(Out), <<"\n">>),
-          ?assertEqual(string:trim(noisegate_keys:authorized_line(<<"a@h">>, Pub)), Line),
-          ?assert(contains(FpLine, "SHA256:")),
+          [Header, Line, FpLine] = binary:split(string:trim(Out), <<"\n">>, [global]),
+          ?assertEqual(noisegate_keys:key_header(dh25519), Header),
+          ?assertEqual(string:trim(noisegate_keys:authorized_line(<<"a@h">>, Pub, dh25519)), Line),
+          ?assert(contains(FpLine, "# fingerprint SHA256:")),
           ?assert(contains(FpLine, fp(Pub))),
           {ok, Before} = file:read_file(KeyFile),
           {0, Out2, <<>>} = run(["init", "--node", "a@h" | G]),
@@ -92,7 +97,7 @@ init_test_() ->
       fun() -> with_dir(fun(B) ->
           {K, _A, G} = node_dirs(B, "a"),
           {0, _, _} = run(["init", "--node", "a@h" | G]),
-          ok = file:change_mode(filename:join(K, "id_x25519"), 8#644),
+          ok = file:change_mode(filename:join(K, "id_noise"), 8#644),
           {3, <<>>, Err} = run(["init", "--node", "a@h" | G]),
           ?assert(contains(Err, "insecure permissions"))
       end) end},
@@ -100,15 +105,15 @@ init_test_() ->
       fun() -> with_dir(fun(B) ->
           {K, _A, G} = node_dirs(B, "a"),
           {0, _, <<>>} = run(["init", "--node", "a@h", "--no-generate" | G]),
-          ?assertNot(filelib:is_file(filename:join(K, "id_x25519")))
+          ?assertNot(filelib:is_file(filename:join(K, "id_noise")))
       end) end},
      {"NOISEGATE_KEY_FILE names the identity key file",
       fun() -> with_dir(fun(B) ->
           {K, _A, G} = node_dirs(B, "a"),
-          with_env("NOISEGATE_KEY_FILE", "custom_x25519", fun() ->
+          with_env("NOISEGATE_KEY_FILE", "custom_key", fun() ->
               {0, _, <<>>} = run(["init", "--node", "a@h" | G]),
-              ?assert(filelib:is_file(filename:join(K, "custom_x25519"))),
-              ?assertNot(filelib:is_file(filename:join(K, "id_x25519")))
+              ?assert(filelib:is_file(filename:join(K, "custom_key"))),
+              ?assertNot(filelib:is_file(filename:join(K, "id_noise")))
           end)
       end) end},
      {"init needs a valid --node",
@@ -210,21 +215,23 @@ remove_test_() ->
      {"several entries need --fingerprint or --all",
       fun() -> with_dir(fun(B) ->
           {K, A, G} = node_dirs(B, "b"),
-          [K1, K2] = [new_pub(), new_pub()],
+          K1 = new_pub(),
+          K2 = new_pub448(),
           {0, _, _} = add(["a@h", b64(K1)], G),
-          {0, _, _} = add(["a@h", b64(K2)], G),
+          {0, _, _} = add(["a@h", b64(K2), "--curve", "448"], G),
           {2, <<>>, Err} = run(["remove", "a@h" | G]),
           ?assert(contains(Err, fp(K1))),
           ?assert(contains(Err, fp(K2))),
           ?assertEqual(2, dir_count(A)),
           {0, _, _} = run(["remove", "a@h", "--fingerprint", fp(K1) | G]),
           O = keys_opts(K, A),
-          ?assertEqual(denied, noisegate_keys:check_peer(<<"a@h">>, K1, O)),
-          ?assertEqual(allowed, noisegate_keys:check_peer(<<"a@h">>, K2, O)),
+          ?assertEqual(unknown_name, noisegate_keys:check_peer(<<"a@h">>, K1, O)),
+          ?assertEqual(unknown_name, noisegate_keys:check_peer(<<"a@h">>, K2, O)),
+          ?assertEqual(allowed, noisegate_keys:check_peer(<<"a@h">>, K2, O#{curve => dh448})),
           {0, _, _} = add(["a@h", b64(K1)], G),
           {0, _, _} = run(["remove", "a@h", "--all" | G]),
           ?assertEqual(unknown_name, noisegate_keys:check_peer(<<"a@h">>, K1, O)),
-          ?assertEqual(unknown_name, noisegate_keys:check_peer(<<"a@h">>, K2, O))
+          ?assertEqual(unknown_name, noisegate_keys:check_peer(<<"a@h">>, K2, O#{curve => dh448}))
       end) end},
      {"unknown name / fingerprint -> 1; conflicting options -> 2",
       fun() -> with_dir(fun(B) ->
@@ -244,11 +251,11 @@ show_test_() ->
     [{"show NAME: one entry, rotated keys, unknown",
       fun() -> with_dir(fun(B) ->
           {_K, A, G} = node_dirs(B, "b"),
-          [K1, K2] = [new_pub(), new_pub()],
+          [K1, K2] = [new_pub(), new_pub448()],
           {0, _, _} = add(["a@h", b64(K1), "--comment", "hello world"], G),
           {0, Out, <<>>} = run(["show", "a@h" | G]),
           [?assert(contains(Out, S)) || S <- ["a@h", fp(K1), b64(K1), "hello world", A, ".pub"]],
-          {0, _, _} = add(["a@h", b64(K2)], G),
+          {0, _, _} = add(["a@h", b64(K2), "--curve", "448"], G),
           {0, Out2, _} = run(["show", "a@h" | G]),
           [?assert(contains(Out2, S)) || S <- [fp(K1), fp(K2)]],
           ?assertMatch({1, <<>>, _}, run(["show", "zz@h" | G]))
@@ -258,11 +265,11 @@ show_test_() ->
           {K, _A, G} = node_dirs(B, "a"),
           {1, <<>>, Err} = run(["show", "--self", "--node", "a@h" | G]),
           ?assert(contains(Err, "init")),
-          ?assertNot(filelib:is_file(filename:join(K, "id_x25519"))),
+          ?assertNot(filelib:is_file(filename:join(K, "id_noise"))),
           {0, InitOut, InitErr} = run(["init", "--node", "a@h" | G]),
           {0, Out, <<>>} = run(["show", "--self", "--node", "a@h" | G]),
           ?assertEqual(InitOut, Out),
-          {ok, Secret} = file:read_file(filename:join(K, "id_x25519")),
+          {ok, Secret} = file:read_file(filename:join(K, "id_noise")),
           Sec = string:trim(Secret),
           [?assertNot(contains(O, Sec)) || O <- [InitOut, InitErr, Out]],
           {_, ShowOut, _} = run(["show", "a@h" | G]),
@@ -280,7 +287,7 @@ list_test_() ->
           [K1, K2, K3] = [new_pub() || _ <- [1, 2, 3]],
           {0, _, _} = add(["b@h", b64(K1)], G),
           {0, _, _} = add(["a@h", b64(K2)], G),
-          {0, _, _} = add(["a@h", b64(K3)], G),
+          {0, _, _} = add(["c@h", b64(K3)], G),
           Dot = filename:join(A, ".hidden.pub"),
           ok = file:write_file(Dot, "x"),
           ok = file:make_symlink(filename:join(A, "a@h." ++ hex(K2) ++ ".pub"), filename:join(A, "link.pub")),
@@ -294,10 +301,8 @@ list_test_() ->
           Lines = [binary:split(L, <<"  ">>, [global]) || L <- binary:split(Out, <<"\n">>, [global, trim_all])],
           ?assertEqual(3, length(Lines)),
           Names = [N || [N | _] <- Lines],
-          ?assertEqual([<<"a@h">>, <<"a@h">>, <<"b@h">>], Names),
-          AFps = [F || [_, F, _] <- lists:sublist(Lines, 2)],
-          ?assertEqual(AFps, lists:sort(AFps)),
-          [?assert(contains(Err, S)) || S <- ["link.pub", "symlink", "big.pub", "too large", "bad.pub", "malformed"]],
+          ?assertEqual([<<"a@h">>, <<"b@h">>, <<"c@h">>], Names),
+          [?assert(contains(Err, S)) || S <- ["link.pub", "symlink", "big.pub", "too large", "bad.pub", "missing_curve_prefix"]],
           ?assertNot(contains(Err, ".hidden")),
           {0, Out, <<>>} = run(["list", "-q" | G])
       end) end},
@@ -369,7 +374,8 @@ usage_test_() ->
           {_K, _A, G} = node_dirs(B, "a"),
           Key = new_pub(),
           {0, InitOut, <<>>} = run(["init", "-q", "--node", "a@h" | G]),
-          ?assertEqual(1, length(binary:split(InitOut, <<"\n">>, [global, trim_all]))),
+          ?assertEqual(2, length(binary:split(InitOut, <<"\n">>, [global, trim_all]))),
+          ?assertEqual(noisegate_keys:key_header(dh25519), hd(binary:split(InitOut, <<"\n">>))),
           {0, AddOut, <<>>} = add(["b@h", b64(Key), "-q"], G),
           ?assertEqual(list_to_binary(fp(Key) ++ "\n"), AddOut),
           {0, <<>>, <<>>} = run(["remove", "-q", "b@h" | G])

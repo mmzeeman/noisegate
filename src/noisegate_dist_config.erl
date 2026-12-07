@@ -156,17 +156,18 @@ load_node(NodeName, State) ->
             Error
     end.
 
-load_node_key(NodeName, KeyOptions, State) ->
+load_node_key(NodeName, KeyOptions0, State) ->
+    {ok, Suite} = table_value(suite),
+    KeyOptions = KeyOptions0#{suite => Suite},
     case noisegate_keys:load_or_generate(NodeName, KeyOptions) of
         {ok, KeyInfo} ->
             Fingerprint = noisegate_keys:fingerprint(KeyInfo),
             true = ets:insert(?TABLE, [{node_name, NodeName},
                                        {own_name, NodeName},
                                        {fingerprint, Fingerprint}]),
-            {ok, Suite} = table_value(suite),
             {ok, AcceptSuites} = table_value(accept_suites),
-            logger:notice("noisegate_dist: suite=~p accept_suites=~p fingerprint=~ts",
-                          [Suite, AcceptSuites, Fingerprint]),
+            logger:notice("noisegate_dist: suite=~p accept_suites=~p curve=~p fingerprint=~ts",
+                          [Suite, AcceptSuites, noisegate_keys:curve(KeyInfo), Fingerprint]),
             {ok, State#state{key_info = KeyInfo}};
         {error, _} = Error ->
             Error

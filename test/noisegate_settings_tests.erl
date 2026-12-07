@@ -19,9 +19,10 @@ defaults_test() ->
     end).
 
 invalid_suite_names_allowed_values_test() ->
+    Allowed = lists:flatten(lists:join(" | ",
+                            [atom_to_list(S) || S <- noisegate_protocol:known_suites()])),
     with_file("{suite, foo}.\n", fun(Path) ->
-        ?assertMatch({error, {invalid_setting, suite, foo,
-                              "chachapoly_blake2b | aesgcm_sha512 | aesgcm_sha256 | aesgcm_blake2b"}},
+        ?assertMatch({error, {invalid_setting, suite, foo, Allowed}},
                      noisegate_settings:parse(#{optfile => Path}))
     end).
 

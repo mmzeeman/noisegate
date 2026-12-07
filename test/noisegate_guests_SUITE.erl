@@ -115,5 +115,5 @@ exit_codes(Config) ->
 no_secret_in_output(Config) ->
     G = dirs(Config, "sec"),
     {0, Out} = cmd(Config, ["init", "--node", "sec@h" | G]),
-    {ok, Secret} = file:read_file(filename:join(lists:nth(2, G), "id_x25519")),
+    {ok, Secret} = file:read_file(filename:join(lists:nth(2, G), "id_noise")),
     ?assertEqual(nomatch, binary:match(Out, string:trim(Secret))).
