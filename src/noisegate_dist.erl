@@ -1,4 +1,23 @@
-%% Noise-authenticated Erlang distribution over TCP.
+%% @author Maas-Maarten Zeeman <mmzeeman@xs4all.nl>
+%% @copyright 2026 Maas-Maarten Zeeman
+%% @doc Noise-authenticated Erlang distribution over TCP.
+%% @end
+
+%% Copyright 2026 Maas-Maarten Zeeman <mmzeeman@xs4all.nl>
+%%
+%% Licensed under the Apache License, Version 2.0 (the "License");
+%% you may not use this file except in compliance with the License.
+%% You may obtain a copy of the License at
+%%
+%%     http://www.apache.org/licenses/LICENSE-2.0
+%%
+%% Unless required by applicable law or agreed to in writing, software
+%% distributed under the License is distributed on an "AS IS" BASIS,
+%% WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+%% See the License for the specific language governing permissions and
+%% limitations under the License.
+
+
 -module(noisegate_dist).
 
 -export([
@@ -636,7 +655,6 @@ maybe_log_unauthorized({initiator, _NetAddress, _Type, _Version}, Result) ->
 maybe_log_unauthorized(_, _) ->
     ok.
 
-
 -spec tick(pid()) -> ok.
 tick(Controller) when is_pid(Controller) ->
     Controller ! tick,
@@ -742,7 +760,7 @@ socket_options(Settings) ->
 node_name(Name, Host) ->
     NameBin = to_binary(Name),
     HostBin = to_binary(Host),
-    <<NameBin/binary, "@", HostBin/binary>>.
+    <<NameBin/binary, $@, HostBin/binary>>.
 
 to_binary(Value) when is_atom(Value) ->
     atom_to_binary(Value, utf8);
@@ -750,3 +768,5 @@ to_binary(Value) when is_binary(Value) ->
     Value;
 to_binary(Value) when is_list(Value) ->
     unicode:characters_to_binary(Value).
+
+

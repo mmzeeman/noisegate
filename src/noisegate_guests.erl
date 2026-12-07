@@ -1,3 +1,21 @@
+%% @author Maas-Maarten Zeeman <mmzeeman@xs4all.nl>
+%% @copyright 2026 Maas-Maarten Zeeman
+%% @doc Key management cli tool to manage the key directory.
+%% @end
+
+%% Copyright 2026 Maas-Maarten Zeeman <mmzeeman@xs4all.nl>
+%%
+%% Licensed under the Apache License, Version 2.0 (the "License");
+%% you may not use this file except in compliance with the License.
+%% You may obtain a copy of the License at
+%%
+%%     http://www.apache.org/licenses/LICENSE-2.0
+%%
+%% Unless required by applicable law or agreed to in writing, software
+%% distributed under the License is distributed on an "AS IS" BASIS,
+%% WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+%% See the License for the specific language governing permissions and
+%% limitations under the License.
 
 -module(noisegate_guests).
 
@@ -527,16 +545,36 @@ env_set(Var) ->
 keys_opts(O, Node) ->
     Base = case maps:find(dir, O) of
                {ok, D} -> #{dir => D};
-               error -> #{}
+               error -> env_dir()
            end,
     WithAuth = case maps:find(authorized_dir, O) of
                    {ok, Dirs} -> Base#{authorized_dirs => Dirs};
                    error -> Base
                end,
-    WithAuth#{node_name => case Node of
-                               undefined -> node_for(O);
-                               _ -> Node
-                           end}.
+    WithAuth1 = case maps:is_key(authorized_dirs, WithAuth) of
+                    true -> WithAuth;
+                    false -> WithAuth#{authorized_dirs => env_value("NOISEGATE_AUTHORIZED_DIRS")}
+                end,
+    drop_empty(WithAuth1#{key_file => env_value("NOISEGATE_KEY_FILE"),
+                          node_name => case Node of
+                                           undefined -> node_for(O);
+                                           _ -> Node
+                                       end}).
+
+env_dir() ->
+    case env_value("NOISEGATE_DIR") of
+        D when D =/= "" -> #{dir => D};
+        _ -> #{}
+    end.
+
+env_value(Var) ->
+    case os:getenv(Var) of
+        false -> "";
+        Value -> Value
+    end.
+
+drop_empty(Opts) ->
+    maps:filter(fun(_, V) -> V =/= "" end, Opts).
 
 fail(Code, Reason) ->
     throw({fail, Code, format_reason(Reason)}).

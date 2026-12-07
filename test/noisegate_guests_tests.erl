@@ -14,6 +14,16 @@ with_dir(Fun) ->
         file:del_dir_r(Base)
     end.
 
+with_env(Var, Value, Fun) ->
+    Previous = os:getenv(Var),
+    true = os:putenv(Var, Value),
+    try Fun()
+    after case Previous of
+              false -> os:unsetenv(Var);
+              OldValue -> os:putenv(Var, OldValue)
+          end
+    end.
+
 run(Args) -> run(Args, #{}).
 
 run(Args, Env) ->
@@ -91,6 +101,15 @@ init_test_() ->
           {K, _A, G} = node_dirs(B, "a"),
           {0, _, <<>>} = run(["init", "--node", "a@h", "--no-generate" | G]),
           ?assertNot(filelib:is_file(filename:join(K, "id_x25519")))
+      end) end},
+     {"NOISEGATE_KEY_FILE names the identity key file",
+      fun() -> with_dir(fun(B) ->
+          {K, _A, G} = node_dirs(B, "a"),
+          with_env("NOISEGATE_KEY_FILE", "custom_x25519", fun() ->
+              {0, _, <<>>} = run(["init", "--node", "a@h" | G]),
+              ?assert(filelib:is_file(filename:join(K, "custom_x25519"))),
+              ?assertNot(filelib:is_file(filename:join(K, "id_x25519")))
+          end)
       end) end},
      {"init needs a valid --node",
       fun() -> with_dir(fun(B) ->

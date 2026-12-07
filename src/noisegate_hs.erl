@@ -1,3 +1,23 @@
+%% @author Maas-Maarten Zeeman <mmzeeman@xs4all.nl>
+%% @copyright 2026 Maas-Maarten Zeeman
+%% @doc Noise XX handshake over a passive raw gen_tcp socket.
+%% @end
+
+%% Copyright 2026 Maas-Maarten Zeeman <mmzeeman@xs4all.nl>
+%%
+%% Licensed under the Apache License, Version 2.0 (the "License");
+%% you may not use this file except in compliance with the License.
+%% You may obtain a copy of the License at
+%%
+%%     http://www.apache.org/licenses/LICENSE-2.0
+%%
+%% Unless required by applicable law or agreed to in writing, software
+%% distributed under the License is distributed on an "AS IS" BASIS,
+%% WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+%% See the License for the specific language governing permissions and
+%% limitations under the License.
+
+
 %% herrie API verified against the pinned source:
 %%   herrie:handshake([{noise, ProtocolName}, {prologue, Prologue}, {s, StaticKeypair}], Role)
 %%     creates the XX handshake state for the protocol name, prologue, static
@@ -13,9 +33,6 @@
 
 -module(noisegate_hs).
 
-% 
-% Noise XX handshake over a passive raw gen_tcp socket.
-% 
 % On success the socket remains open immediately after the final handshake
 % flight, ready for transport framing. An initiator returns without waiting for
 % confirmation after sending message 3; if the responder rejects message 3,

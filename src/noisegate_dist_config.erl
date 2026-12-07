@@ -1,3 +1,22 @@
+%% @author Maas-Maarten Zeeman <mmzeeman@xs4all.nl>
+%% @copyright 2026 Maas-Maarten Zeeman
+%% @doc Config server, which manages the configuration.
+%% @end
+
+%% Copyright 2026 Maas-Maarten Zeeman <mmzeeman@xs4all.nl>
+%%
+%% Licensed under the Apache License, Version 2.0 (the "License");
+%% you may not use this file except in compliance with the License.
+%% You may obtain a copy of the License at
+%%
+%%     http://www.apache.org/licenses/LICENSE-2.0
+%%
+%% Unless required by applicable law or agreed to in writing, software
+%% distributed under the License is distributed on an "AS IS" BASIS,
+%% WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+%% See the License for the specific language governing permissions and
+%% limitations under the License.
+
 -module(noisegate_dist_config).
 -behaviour(gen_server).
 
@@ -56,7 +75,8 @@ connection_settings() ->
                      accept_suites, own_name, node_name, limit_handle],
     case setting_values(lists:usort(BaseKeys ++ HandshakeKeys)) of
         {ok, Values} ->
-            case optional_setting_values([dir, generate, authorized_dirs]) of
+            case optional_setting_values([dir, generate, authorized_dirs,
+                                          authorized_keys]) of
                 {ok, KeyOptions} ->
                     HsOpts = maps:merge(maps:with(HandshakeKeys, Values),
                                         KeyOptions),
@@ -128,7 +148,8 @@ code_change(_OldVersion, State, _Extra) ->
     {ok, State}.
 
 load_node(NodeName, State) ->
-    case optional_setting_values([dir, generate, authorized_dirs]) of
+    case optional_setting_values([dir, key_file, generate, authorized_dirs,
+                                  authorized_keys]) of
         {ok, Options} ->
             load_node_key(NodeName, Options#{node_name => NodeName}, State);
         {error, _} = Error ->
