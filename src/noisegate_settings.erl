@@ -184,7 +184,7 @@ parse_suite(Value) ->
     end.
 
 parse_suites(Value) when is_list(Value), Value =/= [], is_atom(hd(Value)) ->
-    case lists:all(fun(S) -> suite_atom(S) =/= error end, Value) of
+    case lists:all(fun(Combo) -> combo_atom(Combo) =/= error end, Value) of
         true ->
             {ok, Value};
         false ->
@@ -194,9 +194,9 @@ parse_suites(Value) when is_list(Value); is_binary(Value) ->
     Names = [string:trim(Name) || Name <- string:split(to_list(Value), ",", all)],
     case Names =/= [] andalso lists:all(fun(Name) -> Name =/= "" end, Names) of
         true ->
-            case [Suite || Name <- Names, {ok, Suite} <- [suite_atom(Name)]] of
-                Suites when length(Suites) =:= length(Names) ->
-                    {ok, Suites};
+            case [Combo || Name <- Names, {ok, Combo} <- [combo_atom(Name)]] of
+                Combos when length(Combos) =:= length(Names) ->
+                    {ok, Combos};
                 _ ->
                     invalid_suites(Value)
             end;
@@ -222,14 +222,31 @@ suite_atom(Value) when is_list(Value); is_binary(Value) ->
 suite_atom(_) ->
     error.
 
+%% The accept list holds cipher/hash combinations: the accept_suites setting
+%% is a list of the combination names, applied by the responder to the curve
+%% of its own key. Curve-suffixed suite names are not valid accept lists.
+combo_atom(Combo) when is_atom(Combo) ->
+    case lists:member(Combo, noisegate_protocol:known_combos()) of
+        true -> {ok, Combo};
+        false -> error
+    end;
+combo_atom(Value) when is_list(Value); is_binary(Value) ->
+    Bin = unicode:characters_to_binary(Value),
+    case [Combo || Combo <- noisegate_protocol:known_combos(),
+                   atom_to_binary(Combo, utf8) =:= Bin] of
+        [Combo] -> {ok, Combo};
+        _ -> error
+    end;
+combo_atom(_) ->
+    error.
+
 allowed_suites() ->
     lists:flatten(lists:join(" | ", [atom_to_list(S) || S <- noisegate_protocol:known_suites()])).
 
 invalid_suites(Value) ->
     {error, {invalid_setting, accept_suites, Value,
-             "comma-separated suite names from " ++
-                 lists:join(", ", [atom_to_list(S) || S <- noisegate_protocol:known_suites()])}}.
-
+             "comma-separated cipher/hash combinations: " ++
+                 lists:join(", ", [atom_to_list(C) || C <- noisegate_protocol:known_combos()])}}.
 to_list(Value) when is_binary(Value) ->
     unicode:characters_to_list(Value);
 to_list(Value) when is_list(Value) ->

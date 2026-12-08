@@ -291,8 +291,8 @@ until `listen/2` supplies the node name before loading the identity key.
 Transport policy options include `chunk_size`, `padding`, `compression`,
 `rekey_after`, `max_packet`, `accept_compression`, and
 `max_bytes_without_rekey`. Carrier options are `handshake_timeout_ms` (5000),
-`suite` (`aesgcm_sha512`), `accept_suites` (`aesgcm_sha512`),
-`max_pending` (64), and `send_timeout_ms` (30000).
+`suite` (`aesgcm_sha512`), `accept_suites` (cipher/hash combinations,
+default `aesgcm_sha512`), `max_pending` (64), and `send_timeout_ms` (30000).
 
 ## Configuration file
 
@@ -752,7 +752,9 @@ or malformed prefix are rejected as well. Nothing is picked silently. When
 checking whether a remote key is authorized for a session, only keys whose
 curve matches the session's curve are candidates; the prefix is used to skip
 files of other curves early, but the header check still applies to every file
-that is loaded.
+that is loaded. At startup the node requires every authorized key to have
+its own curve: a valid key of another curve refuses the start with an error
+naming the file and both curves.
 
 These formats replace the earlier scheme in which the curve was encoded in
 the key file name (`id_x25519`) and authorized files were named
@@ -761,17 +763,51 @@ keys (`noisegate_guests init --curve ...`) and re-populate their
 authorized-key directories**; old-format files are rejected with a
 "regenerate or rename" error.
 
-Suite ID 2 is the default outgoing suite, and the default incoming
-`accept_suites` list contains only `aesgcm_sha512`. Other suites must be
-explicitly enabled in the accept list on both peers. There is no suite
-negotiation or automatic fallback: a peer that does not accept the initiator's
-chosen suite rejects the connection.
+### Suite acceptance
+
+Noise has no in-band negotiation: the initiator picks the suite and the
+responder only accepts or refuses it. The rules:
+
+* **A node has exactly one curve: the curve in the header of its own private
+  key file.** It cannot be set per connection. A configured `suite` whose
+  curve differs from the node curve is a startup error naming the key file
+  and both curves, and all nodes in a cluster must use the same curve.
+* **The initiator offers one suite**: its node curve plus the cipher/hash
+  combination of its configured `suite`.
+* **The accept list holds cipher/hash combinations, not full suites.**
+  `accept_suites` is a comma-separated list of `aesgcm_sha512`,
+  `chachapoly_blake2b`, `aesgcm_sha256` or `aesgcm_blake2b` (default
+  `aesgcm_sha512`); curve-suffixed suite names are not valid accept-list
+  entries. If the offered curve matches the node curve, the offer is
+  accepted only when its combination is on the accept list.
+* **Refusals happen before any key material work.** The decision is made
+  from the suite ID in the hello header (readable before any DH operation
+  and bound into the Noise prologue, so tampering with it breaks the
+  handshake). An offer of another curve is refused with `wrong_curve`
+  regardless of the accept list — `BP384` is never confused with `P384`;
+  an offer of the node curve with a combination that is not on the accept
+  list is refused with `cipher_hash_not_accepted`. In both cases the
+  responder logs the refusal (naming the offered suite and, for
+  `wrong_curve`, both curves) and closes the connection without sending
+  handshake data. The initiator sees the plain connection failure; its
+  error term does not depend on parsing a reply. A refused connection fails
+  within the normal connect timeout and never crashes either node.
+* **Authorized keys must match the node curve.** A key in the
+  authorized-key directory whose curve differs from the node curve is a
+  startup error naming the file and both curves; it is never silently
+  skipped. No refusal or error output ever contains private key material.
 
 To migrate suites without interrupting connectivity:
 
-1. Add the new suite to `accept_suites` on every node.
-2. Switch each node's outgoing `suite` to the new suite.
-3. Remove the old suite from `accept_suites` after all nodes have switched.
+1. Add the new cipher/hash combination to `accept_suites` on every node.
+2. Switch each node's outgoing `suite` to the new suite (same curve).
+3. Remove the old combination from `accept_suites` after all nodes have
+   switched.
+
+Switching to a different curve is a coordinated migration, not a rolling
+one: generate new keys with `noisegate_guests init --curve CURVE`, change
+`suite`, and re-populate every authorized directory, since peers of another
+curve can neither connect nor be authorized.
 
 ### Handshake API
 
@@ -792,6 +828,14 @@ framing. Pass `send` and `recv` to `noisegate_protocol:new_sender/2` and
 initiator returns immediately after sending message 3, without waiting for
 responder authorization of its identity. If the responder rejects message 3,
 the initiator sees the closed socket on its next read.
+
+A refused suite offer (see "Suite acceptance" above) makes `respond/4` return
+`{error, {wrong_curve, Suite, OfferedCurve, NodeCurve}}` or
+`{error, {cipher_hash_not_accepted, Suite}}` after logging the refusal; the
+initiator observes `{error, closed}`. A hello header with an unknown suite ID
+or a wrong protocol version still gets the wire-level reject reply
+(`{error, unsupported_suite}` or `{error, unsupported_version}` on both
+sides).
 
 
 ## Transport framing: frame format, flags, policies, defaults

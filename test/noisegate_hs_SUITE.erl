@@ -280,6 +280,9 @@ message2_name_mismatch(Config) ->
     gen_tcp:close(Listen),
     ok.
 
+%% Same curve, but the offered cipher/hash combination is not on the accept
+%% list: the responder refuses the offer before any key work and closes the
+%% connection without sending handshake data.
 suite_mismatch(Config) ->
     reset_authorizations(Config),
     RName = ?config(r_name, Config),
@@ -289,9 +292,10 @@ suite_mismatch(Config) ->
     ROpts = responder_opts(RName, ?config(r_auth, Config), aesgcm_sha512),
     {Pid, Listen, Port} = start_responder(RName, RKeys, ROpts),
     {ok, Socket} = connect(Port),
-    ?assertEqual({error, unsupported_suite},
+    ?assertEqual({error, closed},
                  noisegate_hs:initiate(Socket, RName, ?config(i_keys, Config), IOpts)),
-    ?assertEqual({error, unsupported_suite}, responder_result(Pid)),
+    ?assertEqual({error, {cipher_hash_not_accepted, chachapoly_blake2b}},
+                 responder_result(Pid)),
     gen_tcp:close(Listen),
     ok.
 
@@ -476,10 +480,11 @@ add_peer(Name, Public, AuthDir, Curve) ->
 
 initiator_opts(Name, AuthDir, Suite) ->
     #{own_name => Name, node_name => Name, authorized_dirs => [AuthDir],
-      suite => Suite, accept_suites => [Suite]}.
+      suite => Suite, accept_suites => [noisegate_protocol:suite_combo(Suite)]}.
 
 responder_opts(Name, AuthDir, Suite) ->
-    #{node_name => Name, authorized_dirs => [AuthDir], accept_suites => [Suite],
+    #{node_name => Name, authorized_dirs => [AuthDir],
+      accept_suites => [noisegate_protocol:suite_combo(Suite)],
       limit_handle => noisegate_limit:new(64)}.
 
 start_responder(Name, Keys, Opts) ->
@@ -514,7 +519,7 @@ start_malicious_responder(Target, MessageName, Keys) ->
                         {ok, Socket} = gen_tcp:accept(Listen),
                         {ok, HelloHeader} = gen_tcp:recv(Socket, 8, 1000),
                         {ok, _Suite, 32} =
-                            noisegate_protocol:parse_hello_header(HelloHeader, [2]),
+                            noisegate_protocol:parse_hello_header(HelloHeader),
                         {ok, Msg1} = gen_tcp:recv(Socket, 32, 1000),
                         Prologue = noisegate_protocol:prologue(HelloHeader, Target),
                         KeyPair = herrie_keypair:new(dh25519, noisegate_keys:secret(Keys),

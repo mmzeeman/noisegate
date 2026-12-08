@@ -26,7 +26,7 @@
 -export([
     hello_header/1,
     hello/2,
-    parse_hello_header/2,
+    parse_hello_header/1,
     parse_reply_header/2,
     parse_msg3_prefix/2,
     reply_ok/1,
@@ -39,6 +39,9 @@
     suite_id/1,
     suite_atom/1,
     suite_curve/1,
+    suite_combo/1,
+    combo_suite/2,
+    known_combos/0,
     msg1_length/1,
     msg2_length/1,
     msg3_length/1,
@@ -66,6 +69,7 @@
     receiver/0,
     pending/0,
     suite/0,
+    combo/0,
     sender_policy/0,
     receiver_policy/0,
     rx_event/0,
@@ -86,6 +90,10 @@
                | aesgcm_sha512_p521 | chachapoly_blake2b_p521 | aesgcm_blake2b_p521
                | aesgcm_sha512_bp384 | chachapoly_blake2b_bp384 | aesgcm_blake2b_bp384
                | aesgcm_sha512_bp512 | chachapoly_blake2b_bp512 | aesgcm_blake2b_bp512.
+
+%% A cipher/hash combination without a curve; the accept list of a responder
+%% is a set of these, applied to the curve of the node's own key.
+-type combo() :: chachapoly_blake2b | aesgcm_sha512 | aesgcm_sha256 | aesgcm_blake2b.
 
 -type curve() :: noisegate_curves:curve().
 
@@ -146,6 +154,39 @@ suite_curve(Suite) ->
     {Curve, _, _} = suite_spec(Suite),
     Curve.
 
+-spec known_combos() -> [combo()].
+known_combos() ->
+    [chachapoly_blake2b, aesgcm_sha512, aesgcm_sha256, aesgcm_blake2b].
+
+%% The cipher/hash combination of a suite, without its curve.
+-spec suite_combo(suite()) -> combo().
+suite_combo(Suite) ->
+    {_, Cipher, Hash} = suite_spec(Suite),
+    combo(Cipher, Hash).
+
+combo('ChaChaPoly', blake2b) -> chachapoly_blake2b;
+combo('AESGCM', sha512) -> aesgcm_sha512;
+combo('AESGCM', sha256) -> aesgcm_sha256;
+combo('AESGCM', blake2b) -> aesgcm_blake2b.
+
+%% The suite of a cipher/hash combination on a given curve. Note that the
+%% `aesgcm_sha256' combination only exists for the 25519 curve. Fails with
+%% `badarg' for a combination that does not exist on the curve.
+-spec combo_suite(combo(), curve()) -> suite().
+combo_suite(Combo, Curve) ->
+    {Cipher, Hash} = combo_spec(Combo),
+    case [Suite || Suite <- known_suites(),
+                   {C, Ci, Ha} <- [suite_spec(Suite)],
+                   C =:= Curve, Ci =:= Cipher, Ha =:= Hash] of
+        [Suite] -> Suite;
+        [] -> erlang:error(badarg)
+    end.
+
+combo_spec(chachapoly_blake2b) -> {'ChaChaPoly', blake2b};
+combo_spec(aesgcm_sha512) -> {'AESGCM', sha512};
+combo_spec(aesgcm_sha256) -> {'AESGCM', sha256};
+combo_spec(aesgcm_blake2b) -> {'AESGCM', blake2b}.
+
 -spec noise_name(suite()) -> binary().
 noise_name(Suite) ->
     {Curve, Cipher, Hash} = suite_spec(Suite),
@@ -188,31 +229,28 @@ hello(SuiteId, Msg1) when is_binary(Msg1) ->
             erlang:error(bad_msg1_length)
     end.
 
--spec parse_hello_header(binary(), [byte()]) ->
+%% Parses the hello header without deciding acceptance: any known suite id of
+%% this version is returned with its message-1 length, so the caller can apply
+%% the curve and accept-list rules before reading any handshake message.
+%% Suite ids outside the known range are a protocol-level `{reject, 2}'.
+-spec parse_hello_header(binary()) ->
           {ok, suite(), pos_integer()} | {reject, 1} | {reject, 2} | {error, bad_hello_header}.
-parse_hello_header(<<"NSGT", ?VERSION:8, SuiteId:8, Msg1Len:16>>, AcceptedIds)
-  when SuiteId >= 1 andalso SuiteId =< 19
-       andalso is_list(AcceptedIds) ->
-    case lists:member(SuiteId, AcceptedIds) of
-        false ->
-            {reject, 2};
+parse_hello_header(<<"NSGT", ?VERSION:8, SuiteId:8, Msg1Len:16>>)
+  when SuiteId >= 1 andalso SuiteId =< 19 ->
+    Suite = suite_atom(SuiteId),
+    case Msg1Len =:= msg1_length(Suite) of
         true ->
-            Suite = suite_atom(SuiteId),
-            case Msg1Len =:= msg1_length(Suite) of
-                true ->
-                    {ok, Suite, Msg1Len};
-                false ->
-                    {error, bad_hello_header}
-            end
+            {ok, Suite, Msg1Len};
+        false ->
+            {error, bad_hello_header}
     end;
-parse_hello_header(<<"NSGT", Version:8, _SuiteId:8, _Msg1Len:16>>, _AcceptedIds)
+parse_hello_header(<<"NSGT", Version:8, _SuiteId:8, _Msg1Len:16>>)
   when Version =/= ?VERSION ->
     {reject, 1};
-parse_hello_header(<<"NSGT", ?VERSION:8, _SuiteId:8, _Msg1Len:16>>, AcceptedIds)
-  when is_list(AcceptedIds) ->
+parse_hello_header(<<"NSGT", ?VERSION:8, _SuiteId:8, _Msg1Len:16>>) ->
     %% Unsupported suite id.
     {reject, 2};
-parse_hello_header(_, _) ->
+parse_hello_header(_) ->
     {error, bad_hello_header}.
 
 %% Parses the eight-byte responder header. Successful message lengths must be

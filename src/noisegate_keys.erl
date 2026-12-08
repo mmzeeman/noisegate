@@ -36,6 +36,7 @@
     node_key_dir/2,
     authorized_dirs/2,
     load_or_generate/2,
+    check_authorized_curves/2,
     print_public/0,
     fingerprint/1,
     authorized_line/3,
@@ -426,6 +427,41 @@ decode_key(B64) ->
     catch
         _:_ -> error
     end.
+
+%% Startup check: every authorized key must be a key of the node's own curve.
+%% A valid key of another curve is an error naming the file and both curves;
+%% it is never silently skipped. Malformed files and unsafe directories keep
+%% their existing skip/refuse behavior and are reported here as errors too,
+%% since an unreadable authorized directory is a startup problem as well.
+-spec check_authorized_curves(noisegate_curves:curve(), opts()) -> ok | {error, term()}.
+check_authorized_curves(NodeCurve, Opts) ->
+    case foreign_entries(static_entries(Opts), NodeCurve) of
+        [] ->
+            check_dir_curves(dirs_for(Opts), NodeCurve);
+        [Entry | _] ->
+            {error, foreign_key_error(Entry, NodeCurve)}
+    end.
+
+check_dir_curves([], _NodeCurve) ->
+    ok;
+check_dir_curves([Dir | Rest], NodeCurve) ->
+    case load_dir(Dir) of
+        {ok, Entries, _Skips} ->
+            case foreign_entries(Entries, NodeCurve) of
+                [] ->
+                    check_dir_curves(Rest, NodeCurve);
+                [Entry | _] ->
+                    {error, foreign_key_error(Entry, NodeCurve)}
+            end;
+        {error, _} = Error ->
+            Error
+    end.
+
+foreign_entries(Entries, NodeCurve) ->
+    [Entry || #{curve := Curve} = Entry <- Entries, Curve =/= NodeCurve].
+
+foreign_key_error(#{file := File, curve := Curve}, NodeCurve) ->
+    {foreign_authorized_key, File, Curve, NodeCurve}.
 
 %% CLI helper: prints the authorized line of this node to stdout and the
 %% fingerprint to stderr. Never generates a key. Halts with status 1 on error.

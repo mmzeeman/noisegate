@@ -73,7 +73,7 @@ hello_roundtrip_test_() ->
                 Header = binary:part(Hello, 0, 8),
                 ?assertEqual(noisegate_protocol:hello_header(Id), Header),
                 ?assertEqual({ok, Suite, Msg1Length},
-                             noisegate_protocol:parse_hello_header(Header, [Id])),
+                             noisegate_protocol:parse_hello_header(Header)),
                 ?assertEqual(Msg1, binary:part(Hello, 8, Msg1Length)),
                 ?assert(is_binary(noisegate_protocol:noise_name(Suite)))
             end) || Suite <- noisegate_protocol:known_suites()].
@@ -85,36 +85,57 @@ backward_compatible_25519_wire_test() ->
     <<Header:8/binary>> = noisegate_protocol:hello_header(2),
     ?assertEqual(<<"NSGT", 1, 2, 0, 32>>, Header).
 
-unsupported_suite_test_() ->
-    [?_assertEqual({reject, 2},
-                   noisegate_protocol:parse_hello_header(noisegate_protocol:hello_header(Id), [2]))
-     || Id <- [1, 3, 4, 5, 19]].
+%% Every known suite id parses regardless of any accept list: acceptance is
+%% decided by the caller (hs) from the offered curve and cipher/hash combo.
+all_known_suites_parse_test_() ->
+    [?_assertEqual({ok, Suite, noisegate_protocol:msg1_length(Suite)},
+                   noisegate_protocol:parse_hello_header(noisegate_protocol:hello_header(Id)))
+     || {Id, Suite} <- lists:zip(lists:seq(1, 19), noisegate_protocol:known_suites())].
 
 unknown_suite_test_() ->
     [?_assertEqual({reject, 2},
                    noisegate_protocol:parse_hello_header(
-                     <<"NSGT", 1, Id, 32:16>>, [1, 2, 3, 4]))
+                     <<"NSGT", 1, Id, 32:16>>))
      || Id <- [0, 20, 21, 255]].
 
 parse_header_test() ->
     %% version
-    ?assertEqual({reject, 1}, noisegate_protocol:parse_hello_header(<<"NSGT", 0, 2, 32:16>>, [2])),
-    ?assertEqual({reject, 1}, noisegate_protocol:parse_hello_header(<<"NSGT", 2, 2, 32:16>>, [2])),
-    ?assertEqual({reject, 1}, noisegate_protocol:parse_hello_header(<<"NSGT", 255, 9, 0:16>>, [2])),
+    ?assertEqual({reject, 1}, noisegate_protocol:parse_hello_header(<<"NSGT", 0, 2, 32:16>>)),
+    ?assertEqual({reject, 1}, noisegate_protocol:parse_hello_header(<<"NSGT", 2, 2, 32:16>>)),
+    ?assertEqual({reject, 1}, noisegate_protocol:parse_hello_header(<<"NSGT", 255, 9, 0:16>>)),
     %% suite
-    ?assertEqual({reject, 2}, noisegate_protocol:parse_hello_header(<<"NSGT", 1, 0, 32:16>>, [2])),
-    ?assertEqual({reject, 2}, noisegate_protocol:parse_hello_header(<<"NSGT", 1, 5, 32:16>>, [2])),
-    ?assertEqual({reject, 2}, noisegate_protocol:parse_hello_header(<<"NSGT", 1, 1, 32:16>>, [2])),   % known, not accepted
+    ?assertEqual({reject, 2}, noisegate_protocol:parse_hello_header(<<"NSGT", 1, 0, 32:16>>)),
+    ?assertEqual({reject, 2}, noisegate_protocol:parse_hello_header(<<"NSGT", 1, 25, 32:16>>)),
     %% length
-    ?assertEqual({ok, aesgcm_sha512, 32}, noisegate_protocol:parse_hello_header(<<"NSGT", 1, 2, 32:16>>, [2])),
-    [?assertEqual({error, bad_hello_header}, noisegate_protocol:parse_hello_header(<<"NSGT", 1, 2, L:16>>, [2]))
+    ?assertEqual({ok, aesgcm_sha512, 32}, noisegate_protocol:parse_hello_header(<<"NSGT", 1, 2, 32:16>>)),
+    [?assertEqual({error, bad_hello_header}, noisegate_protocol:parse_hello_header(<<"NSGT", 1, 2, L:16>>))
      || L <- [0, 31, 33, 65535]],
     %% framing
-    ?assertEqual({error, bad_hello_header}, noisegate_protocol:parse_hello_header(<<"XNCR", 1, 2, 32:16>>, [2])),
-    ?assertEqual({error, bad_hello_header}, noisegate_protocol:parse_hello_header(<<"NSGT", 1, 2, 32>>, [2])),
-    ?assertEqual({error, bad_hello_header}, noisegate_protocol:parse_hello_header(<<>>, [2])),
-    %% accept list accepting an id outside 1..19 must not make that id valid
-    ?assertEqual({reject, 2}, noisegate_protocol:parse_hello_header(<<"NSGT", 1, 25, 32:16>>, [25, 2])).
+    ?assertEqual({error, bad_hello_header}, noisegate_protocol:parse_hello_header(<<"XNCR", 1, 2, 32:16>>)),
+    ?assertEqual({error, bad_hello_header}, noisegate_protocol:parse_hello_header(<<"NSGT", 1, 2, 32>>)),
+    ?assertEqual({error, bad_hello_header}, noisegate_protocol:parse_hello_header(<<>>)).
+
+combo_test() ->
+    ?assertEqual(4, length(noisegate_protocol:known_combos())),
+    %% Every suite maps to its combo, and every combo maps back on the suite's
+    %% curve. The aesgcm_sha256 combination only exists on 25519.
+    [begin
+         Combo = noisegate_protocol:suite_combo(Suite),
+         ?assert(lists:member(Combo, noisegate_protocol:known_combos())),
+         ?assertEqual(Suite, noisegate_protocol:combo_suite(Combo,
+                                                            noisegate_protocol:suite_curve(Suite)))
+     end || Suite <- noisegate_protocol:known_suites()],
+    ?assertEqual(aesgcm_sha512_p384,
+                 noisegate_protocol:combo_suite(aesgcm_sha512, dhp384)),
+    ?assertError(badarg,
+                 noisegate_protocol:combo_suite(aesgcm_sha256, dh448)),
+    %% A combo name must not be confused with a curve-prefix lookalike: the
+    %% BP384 and P384 suites are distinct and map to the same combo only via
+    %% their own curve.
+    ?assertEqual(dhp384, noisegate_protocol:suite_curve(aesgcm_sha512_p384)),
+    ?assertEqual(dhbp384, noisegate_protocol:suite_curve(aesgcm_sha512_bp384)),
+    ?assertNotEqual(noisegate_protocol:combo_suite(aesgcm_sha512, dhp384),
+                    noisegate_protocol:combo_suite(aesgcm_sha512, dhbp384)).
 
 prologue_vector_test() ->
     Header = <<16#42, 16#4e, 16#43, 16#52, 1, 2, 0, 32>>,

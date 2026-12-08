@@ -203,20 +203,21 @@ respond_handshake(Socket, OwnName, Keys, Opts, Deadline) ->
         false ->
             {error, bad_name};
         true ->
-            case accepted_suite_ids(Opts) of
-                {ok, AcceptedIds} ->
-                    respond_header(Socket, OwnName, Keys, Opts, AcceptedIds, Deadline);
+            case accepted_combos(Opts) of
+                {ok, Combos} ->
+                    respond_header(Socket, OwnName, Keys, Opts, Combos, Deadline);
                 {error, _} = Error ->
                     Error
             end
     end.
 
-respond_header(Socket, OwnName, Keys, Opts, AcceptedIds, Deadline) ->
+respond_header(Socket, OwnName, Keys, Opts, Combos, Deadline) ->
     case read_exact(Socket, 8, Deadline) of
         {ok, HelloHeader} ->
-            case noisegate_protocol:parse_hello_header(HelloHeader, AcceptedIds) of
+            case noisegate_protocol:parse_hello_header(HelloHeader) of
                 {ok, Suite, _Msg1Len} ->
-                    respond_msg1(Socket, HelloHeader, OwnName, Suite, Keys, Opts, Deadline);
+                    accept_offer(Socket, HelloHeader, OwnName, Suite, Keys,
+                                 Opts, Combos, Deadline);
                 {reject, Status} ->
                     StatusReason = case Status of
                                        1 -> unsupported_version;
@@ -235,6 +236,48 @@ respond_header(Socket, OwnName, Keys, Opts, AcceptedIds, Deadline) ->
         {error, _} = Error ->
             Error
     end.
+
+%% The suite offer in the hello header decides acceptance before any key
+%% material work: an offer of another curve than the node's own key curve is
+%% refused regardless of the accept list; an offer of the node curve is
+%% accepted only when its cipher/hash combination is on the accept list.
+accept_offer(Socket, HelloHeader, OwnName, Suite, Keys, Opts, Combos, Deadline) ->
+    NodeCurve = noisegate_keys:curve(Keys),
+    OfferedCurve = noisegate_protocol:suite_curve(Suite),
+    case OfferedCurve =:= NodeCurve of
+        false ->
+            refuse_offer(Socket, Suite, Deadline,
+                         {wrong_curve, Suite, OfferedCurve, NodeCurve});
+        true ->
+            Combo = noisegate_protocol:suite_combo(Suite),
+            case lists:member(Combo, Combos) of
+                true ->
+                    respond_msg1(Socket, HelloHeader, OwnName, Suite, Keys,
+                                 Opts, Deadline);
+                false ->
+                    refuse_offer(Socket, Suite, Deadline,
+                                 {cipher_hash_not_accepted, Suite})
+            end
+    end.
+
+%% A refused offer never reaches the handshake: the offered message 1 is read
+%% and discarded (no DH, no decryption), then the connection is closed without
+%% sending handshake data. The initiator observes the closed connection.
+refuse_offer(Socket, Suite, Deadline, Refusal) ->
+    log_refusal(Refusal),
+    _ = read_exact(Socket, noisegate_protocol:msg1_length(Suite), Deadline),
+    {error, Refusal}.
+
+log_refusal({wrong_curve, Suite, OfferedCurve, NodeCurve}) ->
+    logger:warning("noisegate_hs: refused suite ~ts: offered curve ~ts, "
+                   "node curve ~ts (wrong_curve)",
+                   [noisegate_protocol:noise_name(Suite),
+                    noisegate_curves:token(OfferedCurve),
+                    noisegate_curves:token(NodeCurve)]);
+log_refusal({cipher_hash_not_accepted, Suite}) ->
+    logger:warning("noisegate_hs: refused suite ~ts: cipher/hash combination "
+                   "not accepted (cipher_hash_not_accepted)",
+                   [noisegate_protocol:noise_name(Suite)]).
 
 respond_msg1(Socket, HelloHeader, OwnName, Suite, Keys, Opts, Deadline) ->
     case read_exact(Socket, noisegate_protocol:msg1_length(Suite), Deadline) of
@@ -344,11 +387,14 @@ result(#{tx := Send, rx := Recv}, RemoteName, RemoteKey, Suite) ->
       suite => Suite,
       curve => noisegate_protocol:suite_curve(Suite)}.
 
-accepted_suite_ids(Opts) ->
-    Suites = maps:get(accept_suites, Opts, [aesgcm_sha512]),
-    case is_list(Suites) andalso
-         lists:all(fun supported_suite/1, Suites) of
-        true -> {ok, [noisegate_protocol:suite_id(Suite) || Suite <- Suites]};
+%% The accept list holds cipher/hash combinations (no curves): an offer of
+%% the node curve is accepted when its combination is listed here.
+accepted_combos(Opts) ->
+    Combos = maps:get(accept_suites, Opts, [aesgcm_sha512]),
+    Known = noisegate_protocol:known_combos(),
+    case is_list(Combos) andalso Combos =/= [] andalso
+         lists:all(fun(Combo) -> lists:member(Combo, Known) end, Combos) of
+        true -> {ok, Combos};
         false -> {error, bad_options}
     end.
 
