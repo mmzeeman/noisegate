@@ -66,27 +66,22 @@ carrier_values(File) ->
               {max_pending,
                file_value("max_pending", File, "64"),
                64, "a positive integer"}],
-    case parse_positive_values(Values, #{}) of
-        {ok, Parsed} ->
-            case parse_suite(file_value("suite", File, "aesgcm_sha512")) of
-                {ok, Suite} ->
-                    case parse_suites(file_value("accept_suites", File,
-                                                 "aesgcm_sha512")) of
-                        {ok, AcceptSuites} ->
-                            KeyOptions = key_option_settings(File),
-                            HsOpts = Parsed#{suite => Suite,
-                                             accept_suites => AcceptSuites},
-                            {ok, #{suite => Suite,
-                                   accept_suites => AcceptSuites,
-                                   hs_opts => HsOpts,
-                                   key_options => KeyOptions,
-                                   max_pending => maps:get(max_pending, Parsed),
-                                   send_timeout_ms =>
-                                       maps:get(send_timeout_ms, Parsed)}};
-                        {error, _} = Error -> Error
-                    end;
-                {error, _} = Error -> Error
-            end;
+    maybe
+        {ok, Parsed} ?= parse_positive_values(Values, #{}),
+        {ok, Suite} ?= parse_suite(file_value("suite", File, "aesgcm_sha512")),
+        {ok, AcceptSuites} ?= parse_suites(file_value("accept_suites", File,
+                                                      "aesgcm_sha512")),
+        KeyOptions = key_option_settings(File),
+        HsOpts = Parsed#{suite => Suite,
+                         accept_suites => AcceptSuites},
+        {ok, #{suite => Suite,
+               accept_suites => AcceptSuites,
+               hs_opts => HsOpts,
+               key_options => KeyOptions,
+               max_pending => maps:get(max_pending, Parsed),
+               send_timeout_ms =>
+                   maps:get(send_timeout_ms, Parsed)}}
+    else
         {error, _} = Error -> Error
     end.
 

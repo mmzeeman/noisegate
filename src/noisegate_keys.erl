@@ -400,34 +400,51 @@ read_key_content(Path) ->
 decode_key_file(Bin, Path) ->
     case [L || L <- binary:split(Bin, <<"\n">>, [global]), not blank(L)] of
         [Line] ->
-            case fields(Line) of
-                [<<"noisegate-key">> | _] ->
-                    {error, {old_key_format, Path}};
-                [Name, Token, B64] ->
-                    case valid_node_name(Name) of
-                        false ->
-                            {error, {bad_key, Path}};
-                        true ->
-                            case noisegate_curves:from_token(binary_to_list(Token)) of
-                                {ok, Curve} ->
-                                    DhLen = noisegate_curves:dhlen(Curve),
-                                    case decode_key(B64) of
-                                        {ok, Secret} when byte_size(Secret) =:= DhLen ->
-                                            {ok, Curve, Secret};
-                                        {ok, _} ->
-                                            {error, {bad_key_length, Path, Curve, DhLen}};
-                                        error ->
-                                            {error, {bad_key, Path}}
-                                    end;
-                                error ->
-                                    {error, {unknown_curve, Path, Token}}
-                            end
-                    end;
-                _ ->
-                    {error, {old_key_format, Path}}
+            maybe
+                {ok, Name, Token, B64} ?= identity_line(Line),
+                {ok, Curve} ?= identity_curve(Name, Token, Path),
+                {ok, Secret} ?= identity_secret(B64, Curve, Path),
+                {ok, Curve, Secret}
+            else
+                {error, old_key_format} -> {error, {old_key_format, Path}};
+                {error, _} = Error -> Error
             end;
         _ ->
             {error, {old_key_format, Path}}
+    end.
+
+identity_line(Line) ->
+    case fields(Line) of
+        [<<"noisegate-key">> | _] ->
+            {error, old_key_format};
+        [Name, Token, B64] ->
+            {ok, Name, Token, B64};
+        _ ->
+            {error, old_key_format}
+    end.
+
+identity_curve(Name, Token, Path) ->
+    case valid_node_name(Name) of
+        false ->
+            {error, {bad_key, Path}};
+        true ->
+            case noisegate_curves:from_token(binary_to_list(Token)) of
+                {ok, Curve} ->
+                    {ok, Curve};
+                error ->
+                    {error, {unknown_curve, Path, Token}}
+            end
+    end.
+
+identity_secret(B64, Curve, Path) ->
+    DhLen = noisegate_curves:dhlen(Curve),
+    case decode_key(B64) of
+        {ok, Secret} when byte_size(Secret) =:= DhLen ->
+            {ok, Secret};
+        {ok, _} ->
+            {error, {bad_key_length, Path, Curve, DhLen}};
+        error ->
+            {error, {bad_key, Path}}
     end.
 
 decode_key(B64) ->
@@ -457,16 +474,13 @@ check_authorized_curves(NodeCurve, Opts) ->
 check_dir_curves([], _NodeCurve) ->
     ok;
 check_dir_curves([Dir | Rest], NodeCurve) ->
-    case load_dir(Dir) of
-        {ok, Entries, _Skips} ->
-            case foreign_entries(Entries, NodeCurve) of
-                [] ->
-                    check_dir_curves(Rest, NodeCurve);
-                [Entry | _] ->
-                    {error, foreign_key_error(Entry, NodeCurve)}
-            end;
-        {error, _} = Error ->
-            Error
+    maybe
+        {ok, Entries, _Skips} ?= load_dir(Dir),
+        [] ?= foreign_entries(Entries, NodeCurve),
+        check_dir_curves(Rest, NodeCurve)
+    else
+        [Entry | _] -> {error, foreign_key_error(Entry, NodeCurve)};
+        {error, _} = Error -> Error
     end.
 
 foreign_entries(Entries, NodeCurve) ->
@@ -793,14 +807,11 @@ tuple_curve(Curve) when is_atom(Curve) ->
         false -> error
     end;
 tuple_curve(Token) when is_binary(Token); is_list(Token) ->
-    case name_to_binary(Token) of
-        {ok, Bin} ->
-            case noisegate_curves:from_token(binary_to_list(string:trim(Bin))) of
-                {ok, Curve} -> {ok, Curve};
-                error -> error
-            end;
-        error ->
-            error
+    maybe
+        {ok, Bin} ?= name_to_binary(Token),
+        noisegate_curves:from_token(binary_to_list(string:trim(Bin)))
+    else
+        error -> error
     end;
 tuple_curve(_) ->
     error.
@@ -992,30 +1003,41 @@ parse_entry(Line) ->
 parse_entry_fields([<<"noisegate-key">> | _]) ->
     {error, old_key_format};
 parse_entry_fields([Name, Token, B64 | Comment]) ->
+    maybe
+        {ok, Curve} ?= entry_curve(Name, Token),
+        {ok, Key} ?= entry_key(Curve, B64),
+        {ok, Curve, Name, Key, iolist_to_binary(lists:join(<<" ">>, Comment))}
+    else
+        {error, _} = Error -> Error
+    end;
+parse_entry_fields(_) ->
+    {error, missing_fields}.
+
+entry_curve(Name, Token) ->
     case valid_node_name(Name) of
         false ->
             {error, invalid_name};
         true ->
             case noisegate_curves:from_token(binary_to_list(Token)) of
                 {ok, Curve} ->
-                    case decode_key(B64) of
-                        {ok, Key} ->
-                            case noisegate_curves:valid_pubkey(Curve, Key) of
-                                true ->
-                                    {ok, Curve, Name, Key,
-                                     iolist_to_binary(lists:join(<<" ">>, Comment))};
-                                false ->
-                                    {error, invalid_key}
-                            end;
-                        error ->
-                            {error, invalid_key}
-                    end;
+                    {ok, Curve};
                 error ->
                     {error, {unknown_curve, Token}}
             end
-    end;
-parse_entry_fields(_) ->
-    {error, missing_fields}.
+    end.
+
+entry_key(Curve, B64) ->
+    case decode_key(B64) of
+        {ok, Key} ->
+            case noisegate_curves:valid_pubkey(Curve, Key) of
+                true ->
+                    {ok, Key};
+                false ->
+                    {error, invalid_key}
+            end;
+        error ->
+            {error, invalid_key}
+    end.
 
 fields(Line) ->
     binary:split(Line, [<<" ">>, <<"\t">>, <<"\r">>], [global, trim_all]).
