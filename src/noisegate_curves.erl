@@ -86,7 +86,17 @@ from_token(_) -> error.
 supported(Curve) ->
     lists:member(Curve, curves()).
 
+%% The default curve uses fixed Noise-standard values and never calls into
+%% herrie, so that `noisegate_guests' and the escript work for 25519 keys
+%% without herrie on the code path. The five herrie-specific curves delegate
+%% to `herrie_crypto'.
+
+-define(DH25519_DHLEN, 32).
+-define(DH25519_DHPKLEN, 32).
+
 -spec dhlen(curve()) -> pos_integer().
+dhlen(dh25519) ->
+    ?DH25519_DHLEN;
 dhlen(Curve) ->
     herrie_crypto:dhlen(Curve).
 
@@ -94,10 +104,14 @@ dhlen(Curve) ->
 %% and `448' this equals `dhlen/1'; the P and BP curves use uncompressed
 %% points.
 -spec dhpklen(curve()) -> pos_integer().
+dhpklen(dh25519) ->
+    ?DH25519_DHPKLEN;
 dhpklen(Curve) ->
     herrie_crypto:dhpklen(Curve).
 
 -spec crypto_curve(curve()) -> crypto:ec_named_curve().
+crypto_curve(dh25519) ->
+    x25519;
 crypto_curve(Curve) ->
     herrie_crypto:ecdh_curve(Curve).
 
