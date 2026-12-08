@@ -39,10 +39,6 @@
     crypto_curve/1,
     valid_pubkey/2,
 
-    key_format_version/0,
-    key_header/1,
-    parse_key_header/1,
-
     authorized_file_name/2,
     parse_authorized_file_name/1,
     prefix_separator/0
@@ -52,7 +48,6 @@
 
 -type curve() :: dh25519 | dh448 | dhp384 | dhp521 | dhbp384 | dhbp512.
 
--define(FORMAT, "noisegate-key").
 -define(SEPARATOR, "_").
 
 %% The curve of the default suite (`aesgcm_sha512'); also the default curve
@@ -140,50 +135,6 @@ point_curve(_) -> false.
 %% Key file format
 %%
 
-%% Version of the key file format written by this noisegate.
--spec key_format_version() -> 1.
-key_format_version() ->
-    1.
-
-%% First line of a key file: `noisegate-key 1 <Curve>'. The second line holds
-%% the key, base64 encoded (secret keys) or an authorized line (public keys).
--spec key_header(curve()) -> binary().
-key_header(Curve) ->
-    iolist_to_binary([?FORMAT, " ", integer_to_binary(key_format_version()),
-                      " ", token(Curve)]).
-
-%% Parses the first line of a key file. Returns the curve, or an error that
-%% distinguishes an old (pre-header) file from an unknown version or an
-%% unknown curve.
--spec parse_key_header(binary()) ->
-          {ok, curve()} |
-          {error, old_key_format | bad_key_format | {bad_key_version, term()}
-                  | {unknown_curve, term()}}.
-parse_key_header(Line0) ->
-    Line = string:trim(Line0, leading),
-    case string:split(Line, <<" ">>) of
-        [Format, Rest] when Format =:= <<?FORMAT>> ->
-            parse_header_rest(Rest);
-        _ ->
-            {error, old_key_format}
-    end.
-
-parse_header_rest(Rest) ->
-    case string:split(string:trim(Rest), <<" ">>) of
-        [Version, Token] ->
-            case string:to_integer(Version) of
-                {1, <<>>} ->
-                    case from_token(binary_to_list(Token)) of
-                        {ok, Curve} -> {ok, Curve};
-                        error -> {error, {unknown_curve, Token}}
-                    end;
-                _ ->
-                    {error, {bad_key_version, Version}}
-            end;
-        _ ->
-            {error, bad_key_format}
-    end.
-
 %%
 %% Authorized-key file names
 %%
@@ -194,8 +145,7 @@ prefix_separator() ->
     ?SEPARATOR.
 
 %% `<Curve>_<Name>.pub', for example `P384_alice.pub' or `BP512_my_node_1.pub'.
-%% The prefix comes from the curve in the key file header, never from user
-%% input.
+%% The prefix comes from the curve of the key, never from user input.
 -spec authorized_file_name(curve(), binary() | string()) -> string().
 authorized_file_name(Curve, Name) ->
     token(Curve) ++ ?SEPARATOR ++ to_list(Name) ++ ".pub".

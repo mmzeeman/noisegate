@@ -101,11 +101,10 @@ its code path; `ERL_LIBS=/opt/noisegate/lib` covers that.
         --dir /var/lib/noisegate/alice
 
 This creates the key directory and the identity key (`id_noise`, mode 600;
-the directory mode 700), and prints the key file header line, this node's
-authorized line and the fingerprint:
+the directory mode 700), and prints this node's authorized line and the
+fingerprint:
 
-    noisegate-key 1 25519
-    alice@alice.example.com <base64 public key>
+    alice@alice.example.com 25519 <base64 public key>
     # fingerprint SHA256:...
 
 The identity key is a Curve25519 key by default; `--curve CURVE` generates
@@ -379,23 +378,21 @@ The cluster's authorized keys can be listed directly in the configuration
 file, which avoids the `authorized.d` directory machinery entirely — useful
 when the peer set is fixed, as in Kubernetes or Docker deployments. Each
 entry is `{Name, Curve, Base64Key}` (a raw key is also accepted); the curve
-must name the key's curve (`25519`, `448`, `P384`, `P521`, `BP384` or
-`BP512`). Text entries use the key file format: a
-`noisegate-key 1 <Curve>` header line, then authorized lines
-`"name base64key [comment]"`:
+is the key's curve token (`"25519"`, `"448"`, `"P384"`, `"P521"`, `"BP384"` or
+`"BP512"`) or a curve atom such as `dh25519`. Text entries are entry lines
+`"name curve base64key [comment]"`; every line carries its own curve:
 
     {authorized_keys, [
-        {"alice@alice.example.com", 25519, "pWEtzDwNCbr6YlNjYNPIh931+jJTcN7GY5RZI0danWA="},
-        {"bob@bob.example.com",     25519, "gNpF3uHlBFLX8TKhZYmJBfMotlbNUfXTbcifHD7stVc="},
-        {"carol@carol.example.com", "SJ8sst+8jB7Ttw3qL1MT7woLCb17Xba6ZQ2s8Oh+2VU="}
+        {"alice@alice.example.com", "25519", "pWEtzDwNCbr6YlNjYNPIh931+jJTcN7GY5RZI0danWA="},
+        {"bob@bob.example.com",     "25519", "gNpF3uHlBFLX8TKhZYmJBfMotlbNUfXTbcifHD7stVc="},
+        {"carol@carol.example.com", "P384",  "SJ8sst+8jB7Ttw3qL1MT7woLCb17Xba6ZQ2s8Oh+2VU="}
     ]}.
 
-A text value with a header line authorizes all lines under that header:
+A text value holds one entry line per key:
 
     {authorized_keys,
-     "noisegate-key 1 25519\n"
-     "alice@alice.example.com pWEtzDwNCbr6YlNjYNPIh931+jJTcN7GY5RZI0danWA=\n"
-     "bob@bob.example.com gNpF3uHlBFLX8TKhZYmJBfMotlbNUfXTbcifHD7stVc=\n"}.
+     "alice@alice.example.com 25519 pWEtzDwNCbr6YlNjYNPIh931+jJTcN7GY5RZI0danWA=\n"
+     "bob@bob.example.com 25519 gNpF3uHlBFLX8TKhZYmJBfMotlbNUfXTbcifHD7stVc=\n"}.
 
 The entries are checked on every handshake, exactly like `authorized.d`
 files: a peer whose announced name and key do not match an entry is
@@ -477,8 +474,7 @@ both to the container through volume mounts:
       name: noisegate-identity
     stringData:
       id_noise: |
-        noisegate-key 1 25519
-        <base64 private identity key>
+        alice@alice.default.svc.cluster.local 25519 <base64 private identity key>
     ---
     apiVersion: v1
     kind: Secret
@@ -486,9 +482,8 @@ both to the container through volume mounts:
       name: noisegate-authorized-keys
     stringData:
       authorized_keys: |
-        noisegate-key 1 25519
-        alice@alice.default.svc.cluster.local pWEtzDwNCbr6YlNjYNPIh931+jJTcN7GY5RZI0danWA=
-        bob@bob.default.svc.cluster.local gNpF3uHlBFLX8TKhZYmJBfMotlbNUfXTbcifHD7stVc=
+        alice@alice.default.svc.cluster.local 25519 pWEtzDwNCbr6YlNjYNPIh931+jJTcN7GY5RZI0danWA=
+        bob@bob.default.svc.cluster.local 25519 gNpF3uHlBFLX8TKhZYmJBfMotlbNUfXTbcifHD7stVc=
 
 The pod mounts the ConfigMap at `/etc/noisegate`, the identity Secret at
 `/var/lib/noisegate`, and the authorized-keys Secret at
@@ -546,22 +541,21 @@ key file or refused directory), 4 fingerprint mismatch. Errors go to stderr.
 **init** creates the key directory (0700) and authorized directory (0755), and
 generates the identity key (`id_noise`, or the `NOISEGATE_KEY_FILE` name)
 unless `--no-generate`. Idempotent; never loosens existing permissions. Prints
-the key file header line, the authorized line and the fingerprint (with `-q`
-the header and the line):
+the authorized line and the fingerprint (with `-q` only the line):
 
     $ noisegate_guests init --node a@host
-    noisegate-key 1 25519
-    a@host VL6m3WhoKZLs0j95m230Xi/BBTHuBcr5/p93erEUuSI=
+    a@host 25519 VL6m3WhoKZLs0j95m230Xi/BBTHuBcr5/p93erEUuSI=
     # fingerprint SHA256:T9bHjMsbNZSPpp28o8nVzNhn4+E4W7yDoNB0aEs+c+E
 
 **add** authorizes a peer. The fingerprint is always printed (with `-q` only
 the fingerprint). With `--fingerprint FP` (with or without `SHA256:`) nothing is
 written unless it matches (exit 4). Forms: `add NAME KEY [--comment TEXT]`,
-`add --line "NAME KEY [comment]"`, and `add -` (one line from stdin; empty lines
-and lines starting with `#` are ignored, so the output of `init` and
-`show --self` can be piped in). The curve of the key comes from the
-`noisegate-key` header line of piped input, or from `--curve`, and defaults to
-`25519`; it decides the `<Curve>_` prefix of the written file. Idempotent:
+`add --line "NAME CURVE KEY [comment]"`, and `add -` (one line from stdin;
+empty lines and lines starting with `#` are ignored, so the output of `init`
+and `show --self` can be piped in). The curve of the key comes from the curve
+field of the line (also accepted by `--line`), or from `--curve`, and defaults
+to `25519`; when both are given they must agree. The curve decides the
+`<Curve>_` prefix of the written file. Idempotent:
 
     $ noisegate_guests add b@host 6kDBh5adCE7obYJC2vl2JgJHnZ/1sSv4oIiOwq/m1Ss= --fingerprint SHA256:QKBOFWektI8E8mxkbWlXXhmDEim5fUXRFLQZ+iF7Kv8
     added
@@ -727,32 +721,32 @@ must run herrie 1.1.0 or newer for them.
 
 ### Key files and authorized-key naming
 
-Every key file carries its curve in a versioned text header line, followed
-by the base64-encoded key bytes:
+Every key file and authorized entry uses the same line shape, in a fixed
+order: name, curve, key:
 
-    noisegate-key 1 <Curve>
-    <base64 key bytes>
+    <Name> <Curve> <base64 key bytes> [comment]
 
-For an identity (private) key file the key bytes are the `dhlen`-byte secret
-key; the file lives in the key directory with mode 0600 and is named
-`id_noise` by default (configurable with `key_file` or `NOISEGATE_KEY_FILE`).
-The file name carries no meaning: the loader takes the curve from the header
-and rejects a file whose header names a different curve than the requested
-one. Keys are generated with `noisegate_guests init --curve CURVE` (default
-`25519`).
+The curve is the curve token (`25519`, `448`, `P384`, `P521`, `BP384` or
+`BP512`). For an identity (private) key file the key bytes are the
+`dhlen`-byte secret key and the name is the node's own name; the file lives in
+the key directory with mode 0600 and is named `id_noise` by default
+(configurable with `key_file` or `NOISEGATE_KEY_FILE`). The file name carries
+no meaning: the loader takes the curve from the line and rejects a file whose
+curve names a different curve than the requested one. Keys are generated with
+`noisegate_guests init --curve CURVE` (default `25519`).
 
 Authorized public key files are named `<Curve>_<Name>.pub`, for example
 `25519_bob@host.pub` or `P384_carol@host.pub`. The prefix is the curve token
 followed by `_`; names may themselves contain `_` (for example
-`BP512_my_node_1.pub`). The file content is the same header line followed by
-one authorized line `Name base64key [comment]`. On load, the prefix curve and
-the header curve must agree: a file whose prefix and header disagree is
-rejected with an error naming both curves, and files with a missing, unknown
-or malformed prefix are rejected as well. Nothing is picked silently. When
-checking whether a remote key is authorized for a session, only keys whose
-curve matches the session's curve are candidates; the prefix is used to skip
-files of other curves early, but the header check still applies to every file
-that is loaded. At startup the node requires every authorized key to have
+`BP512_my_node_1.pub`). The file content is one authorized line
+`Name curve base64key [comment]`. On load, the prefix curve and the curve in
+the line must agree: a file whose prefix and line disagree is rejected with an
+error naming both curves, and files with a missing, unknown or malformed
+prefix are rejected as well. Nothing is picked silently. When checking whether
+a remote key is authorized for a session, only keys whose curve matches the
+session's curve are candidates; the prefix is used to skip files of other
+curves early, but the curve check still applies to every file that is
+loaded. At startup the node requires every authorized key to have
 its own curve: a valid key of another curve refuses the start with an error
 naming the file and both curves.
 
@@ -768,8 +762,8 @@ authorized-key directories**; old-format files are rejected with a
 Noise has no in-band negotiation: the initiator picks the suite and the
 responder only accepts or refuses it. The rules:
 
-* **A node has exactly one curve: the curve in the header of its own private
-  key file.** It cannot be set per connection. A configured `suite` whose
+* **A node has exactly one curve: the curve in its own private key file.**
+  It cannot be set per connection. A configured `suite` whose
   curve differs from the node curve is a startup error naming the key file
   and both curves, and all nodes in a cluster must use the same curve.
 * **The initiator offers one suite**: its node curve plus the cipher/hash

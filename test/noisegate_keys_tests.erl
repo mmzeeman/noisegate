@@ -56,13 +56,12 @@ write_pub(Dir, File, Content) ->
 
 %% The curve of the default suite; used by the 25519 fixture helpers.
 -define(DEFAULT, dh25519).
--define(HEADER_25519, <<"noisegate-key 1 25519">>).
 
-%% Content of an authorized key file in the versioned format.
+%% Content of an authorized key file: one entry line `name curve base64key'.
 auth_content(Name, Key) ->
     auth_content(dh25519, Name, Key).
 auth_content(Curve, Name, Key) ->
-    [noisegate_curves:key_header(Curve), "\n", noisegate_keys:authorized_line(Name, Key, Curve)].
+    noisegate_keys:authorized_line(Name, Key, Curve).
 
 %% Writes an authorized key file named `<Curve>_<File>' with the versioned
 %% content and the curve `Curve'.
@@ -114,14 +113,14 @@ identity_test_() ->
           ?assertEqual(Sec, noisegate_keys:secret(Info2)),
           ?assertEqual([], dotfiles(Dir))
       end) end},
-     {"key file carries the curve in its header line",
+     {"key file carries name, curve and secret in one line",
       fun() -> with_dir(fun(B) ->
           O = keyopts(B),
           Path = filename:join(maps:get(dir, O), "id_noise"),
           {ok, _} = noisegate_keys:load_or_generate(<<"a@h">>, O),
           {ok, Content} = file:read_file(Path),
-          Lines = binary:split(Content, <<"\n">>, [global]),
-          ?assertMatch([?HEADER_25519, _B64, <<>>], Lines),
+          ?assertMatch([<<"a@h 25519 ", _B64/binary>>, <<>>],
+                       binary:split(Content, <<"\n">>, [global])),
           {ok, dh25519, Secret} = decode_stored(Path),
           {ok, Info2} = noisegate_keys:load_or_generate(<<"a@h">>, O),
           ?assertEqual(Secret, noisegate_keys:secret(Info2))
@@ -154,33 +153,43 @@ identity_test_() ->
           ok = file:make_symlink(Real, filename:join(Dir, "id_noise")),
           ?assertMatch({error, {symlink_refused, _}}, noisegate_keys:load_or_generate(<<"a@h">>, O))
       end) end},
-     {"old format without a header must be regenerated",
+     {"old formats must be regenerated",
       fun() -> with_dir(fun(B) ->
           O = keyopts(B),
           Dir = maps:get(dir, O),
           mkdir(Dir, 8#700),
           Path = filename:join(Dir, "id_noise"),
-          ok = file:write_file(Path, base64:encode(crypto:strong_rand_bytes(32))),
-          ok = file:change_mode(Path, 8#600),
-          ?assertEqual({error, {old_key_format, Path}},
-                       noisegate_keys:load_or_generate(<<"a@h">>, O))
+          %% A bare base64 key and a `noisegate-key' header line are both
+          %% from an older format.
+          OldCases =
+              [base64:encode(crypto:strong_rand_bytes(32)),
+               <<"noisegate-key 1 25519\n", (base64:encode(crypto:strong_rand_bytes(32)))/binary, "\n">>,
+               <<>>],
+          lists:foreach(fun(Content) ->
+              ok = file:write_file(Path, Content),
+              ok = file:change_mode(Path, 8#600),
+              ?assertEqual({error, {old_key_format, Path}},
+                           noisegate_keys:load_or_generate(<<"a@h">>, O))
+          end, OldCases)
       end) end},
-     {"unknown curve, bad version, wrong length and invalid base64",
+     {"unknown curve, wrong length, invalid base64 and invalid name",
       fun() -> with_dir(fun(B) ->
           O = keyopts(B),
           Dir = maps:get(dir, O),
           mkdir(Dir, 8#700),
           Path = filename:join(Dir, "id_noise"),
           Cases =
-              [{<<"noisegate-key 1 FOO\n", (base64:encode(crypto:strong_rand_bytes(32)))/binary, "\n">>,
+              [{<<"a@h FOO ", (base64:encode(crypto:strong_rand_bytes(32)))/binary, "\n">>,
                 {unknown_curve, Path, <<"FOO">>}},
-               {<<"noisegate-key 2 25519\n", (base64:encode(crypto:strong_rand_bytes(32)))/binary, "\n">>,
-                {bad_key_version, Path, <<"2">>}},
-               {<<"noisegate-key 1 25519\n", (base64:encode(crypto:strong_rand_bytes(31)))/binary, "\n">>,
+               {<<"a@h 25519 ", (base64:encode(crypto:strong_rand_bytes(31)))/binary, "\n">>,
                 {bad_key_length, Path, dh25519, 32}},
-               {<<"noisegate-key 1 25519\n!!!not base64!!!\n">>, {bad_key, Path}},
-               {<<"noisegate-key 1 25519\n">>, {bad_key, Path}},
-               {<<>>, {old_key_format, Path}}],
+               {<<"a@h 25519 !!!notbase64!!!\n">>, {bad_key, Path}},
+               {<<"a@h 25519\n">>, {old_key_format, Path}},
+               {<<"../x@h 25519 ", (base64:encode(crypto:strong_rand_bytes(32)))/binary, "\n">>,
+                {bad_key, Path}},
+               {<<"a@h 25519 ", (base64:encode(crypto:strong_rand_bytes(32)))/binary, "\n"
+                  "a@h 25519 ", (base64:encode(crypto:strong_rand_bytes(32)))/binary, "\n">>,
+                {old_key_format, Path}}],
           lists:foreach(fun({Content, Expected}) ->
               ok = file:write_file(Path, Content),
               ok = file:change_mode(Path, 8#600),
@@ -195,7 +204,7 @@ identity_test_() ->
           ?assertEqual({error, {curve_mismatch, Path, dh25519, dh448}},
                        noisegate_keys:load_or_generate(<<"a@h">>, O#{suite => aesgcm_sha512_448}))
       end) end},
-     {"identity keys for every curve round-trip through their header",
+     {"identity keys for every curve round-trip through their line",
       {timeout, 60, fun() -> with_dir(fun(B) ->
           lists:foreach(fun(Curve) ->
               Dir = filename:join(B, atom_to_list(Curve)),
@@ -206,10 +215,12 @@ identity_test_() ->
               ?assertEqual(Curve, noisegate_keys:curve(Info)),
               ?assertEqual(Pub0, noisegate_keys:public(Info)),
               {ok, Content} = file:read_file(filename:join(Dir, "id_noise")),
-              [Header, B64 | _] = binary:split(Content, <<"\n">>, [global]),
-              ?assertEqual({ok, Curve}, noisegate_curves:parse_key_header(Header)),
+              [Line, _] = binary:split(Content, <<"\n">>, [global]),
+              [Name, Token, B64] = binary:split(Line, <<" ">>, [global, trim_all]),
+              ?assertEqual(<<"a@h">>, Name),
+              ?assertEqual(iolist_to_binary(noisegate_curves:token(Curve)), Token),
               ?assertEqual(Sec0, base64:decode(B64)),
-              ?assertEqual(noisegate_curves:dhlen(Curve), byte_size(base64:decode(B64))),
+              ?assertEqual(noisegate_curves:dhlen(Curve), byte_size(Sec0)),
               {ok, Info2} = noisegate_keys:load_or_generate(<<"a@h">>, O),
               ?assertNot(noisegate_keys:generated(Info2)),
               ?assertEqual(Pub0, noisegate_keys:public(Info2))
@@ -266,8 +277,8 @@ identity_test_() ->
           {ok, _} = noisegate_keys:load_or_generate(<<"a@h">>, O#{keygen => Check}),
           ?assertEqual([], dotfiles(Dir)),
           {ok, #file_info{size = Size}} = file:read_file_info(filename:join(Dir, "id_noise")),
-          %% `noisegate-key 1 25519\n` (22) + base64 of 32 bytes (44) + `\n`
-          ?assertEqual(67, Size)
+          %% `a@h 25519 ` (10) + base64 of 32 bytes (44) + `\n`
+          ?assertEqual(55, Size)
       end) end},
      {"secret never logged",
       fun() -> with_dir(fun(B) ->
@@ -286,19 +297,19 @@ identity_test_() ->
           [?assertEqual(nomatch, string:find(All, F, leading), F) || F <- Forbidden]
       end) end}].
 
-%% Decodes a stored identity file: header line + base64 secret.
+%% Decodes a stored identity file: one `name curve base64secret' line.
 decode_stored(Path) ->
     {ok, Content} = file:read_file(Path),
-    [Header, B64 | _] = binary:split(Content, <<"\n">>, [global]),
-    case noisegate_curves:parse_key_header(Header) of
+    [Line, _] = binary:split(Content, <<"\n">>, [global]),
+    [_Name, Token, B64] = binary:split(Line, <<" ">>, [global, trim_all]),
+    case noisegate_curves:from_token(binary_to_list(Token)) of
         {ok, Curve} -> {ok, Curve, base64:decode(B64)};
-        {error, _} = E -> E
+        error -> {error, {unknown_curve, Token}}
     end.
 
 %% Content of an identity file for `Curve' and `Secret'.
 id_file_content(Curve, Secret) ->
-    iolist_to_binary([noisegate_curves:key_header(Curve), "\n",
-                      base64:encode(Secret), "\n"]).
+    iolist_to_binary(noisegate_keys:authorized_line(<<"a@h">>, Secret, Curve)).
 
 watch(Dir, Parent, Loose) ->
     receive
@@ -377,12 +388,12 @@ check_peer_test_() ->
           {Dir, O} = auth_opts(B),
           K1 = new_pub(), K2 = new_pub(), K3 = new_pub(),
           B1 = base64:encode(K1), B2 = base64:encode(K2), B3 = base64:encode(K3),
-          write_pub(Dir, "25519_a.1.pub", [?HEADER_25519, "\n", <<"a@h ", B1/binary, " my laptop, 2024">>]),
-          write_pub(Dir, "25519_a.2.pub", [?HEADER_25519, "\n", <<"a@h\t", B2/binary, "\n\n">>]),
-          write_pub(Dir, "25519_a.3.pub", [?HEADER_25519, "\n", <<"\n", "a@h ", B3/binary, "\r\n">>]),
+          write_pub(Dir, "25519_a.1.pub", [<<"a@h 25519 ", B1/binary, " my laptop, 2024">>]),
+          write_pub(Dir, "25519_a.2.pub", [<<"a@h\t25519\t", B2/binary, "\n\n">>]),
+          write_pub(Dir, "25519_a.3.pub", [<<"\n", "a@h 25519 ", B3/binary, "\r\n">>]),
           [?assertEqual(allowed, noisegate_keys:check_peer(<<"a@h">>, K, O)) || K <- [K1, K2, K3]]
       end) end},
-     {"files that do not match their name prefix or have no valid header are skipped",
+     {"files that do not match their name prefix or have no valid entry line are skipped",
       fun() -> with_dir(fun(B) ->
           {Dir, O} = auth_opts(B),
           K = new_pub(),
@@ -390,18 +401,21 @@ check_peer_test_() ->
           {KP384, _} = new_pair(dhp384),
           write_pub(Dir, "a.pub", iolist_to_binary(auth_content(<<"g@h">>, K))),        %% no curve prefix
           write_pub(Dir, "P999_x.pub", iolist_to_binary(auth_content(<<"g@h">>, K))),   %% unknown prefix
-          write_pub(Dir, "25519_x.pub", iolist_to_binary(auth_content(dhp384, <<"g@h">>, KP384))), %% prefix/header mismatch
-          write_pub(Dir, "25519_old.pub", <<Enc/binary, "\n">>),                        %% old format
-          write_pub(Dir, "25519_bad1.pub", [?HEADER_25519, "\n", <<"g@h not-base64!!\n">>]),
-          write_pub(Dir, "25519_bad2.pub", [?HEADER_25519, "\n", <<"g@h ", (base64:encode(<<1, 2, 3>>))/binary, "\n">>]),
-          write_pub(Dir, "25519_bad3.pub", [?HEADER_25519, "\n", <<"../x@h ", Enc/binary, "\n">>]),
-          write_pub(Dir, "25519_bad4.pub", [?HEADER_25519, "\n", <<"g@h ", Enc/binary, "\ng@h ", Enc/binary, "\n">>]),
+          write_pub(Dir, "25519_x.pub", iolist_to_binary(auth_content(dhp384, <<"g@h">>, KP384))), %% prefix/line mismatch
+          write_pub(Dir, "25519_old.pub", <<Enc/binary, "\n">>),                        %% old format: bare base64
+          write_pub(Dir, "25519_old2.pub", <<"g@h ", Enc/binary, "\n">>),               %% old format: no curve field
+          write_pub(Dir, "25519_old3.pub", <<"noisegate-key 1 25519\n", Enc/binary, "\n">>),
+          write_pub(Dir, "25519_bad1.pub", <<"g@h 25519 not-base64!!\n">>),
+          write_pub(Dir, "25519_bad2.pub", <<"g@h 25519 ", (base64:encode(<<1, 2, 3>>))/binary, "\n">>),
+          write_pub(Dir, "25519_bad3.pub", <<"../x@h 25519 ", Enc/binary, "\n">>),
+          write_pub(Dir, "25519_bad4.pub", <<"g@h 25519 ", Enc/binary, "\ng@h 25519 ", Enc/binary, "\n">>),
           write_pub(Dir, "25519_bad5.pub", <<>>),
-          write_pub(Dir, "25519_bad6.pub", [?HEADER_25519, "\n", <<"g@h\n">>]),
+          write_pub(Dir, "25519_bad6.pub", <<"g@h 999\n">>),
+          write_pub(Dir, "25519_bad7.pub", <<"g@h NOPE ", Enc/binary, "\n">>),
           write_auth(Dir, "good.pub", <<"g@h">>, K),
           {R, Logs} = with_log(fun() -> noisegate_keys:check_peer(<<"g@h">>, K, O) end),
           ?assertEqual(allowed, R),
-          ?assertEqual(10, length(Logs)),
+          ?assertEqual(13, length(Logs)),
           [?assert(Logs =/= [] andalso string:find(hd(Logs), F) =/= nomatch orelse true) || F <- [<<"x">>]]
       end) end},
      {"changes are picked up on the next call",
@@ -608,7 +622,7 @@ list_peers_test_() ->
       fun() -> with_dir(fun(B) ->
           {Dir, O} = auth_opts(B),
           K1 = new_pub(), K2 = new_pub(),
-          write_pub(Dir, "25519_a.pub", [?HEADER_25519, "\n", <<"a@h ", (base64:encode(K1))/binary, " my  comment\n">>]),
+          write_pub(Dir, "25519_a.pub", [<<"a@h 25519 ", (base64:encode(K1))/binary, " my  comment\n">>]),
           write_auth(Dir, "b.pub", <<"b@h">>, K2),
           write_pub(Dir, ".dot.pub", iolist_to_binary(auth_content(<<"c@h">>, K2))),
           write_pub(Dir, "25519_notpub.txt", iolist_to_binary(auth_content(<<"c@h">>, K2))),
@@ -637,7 +651,7 @@ list_peers_test_() ->
           [?assertEqual(unknown_name, noisegate_keys:check_peer(N, K2, O))
            || N <- [<<"c@h">>, <<"d@h">>, <<"e@h">>]]
       end) end},
-     {"curve mismatches between file name and header are reported and skipped",
+     {"curve mismatches between file name and entry line are reported and skipped",
       fun() -> with_dir(fun(B) ->
           {Dir, O} = auth_opts(B),
           {KP384, _} = new_pair(dhp384),
@@ -718,8 +732,7 @@ add_peer_comment_test_() ->
           K = new_pub(),
           {ok, P} = noisegate_keys:add_peer(<<"a@h">>, K, O#{comment => "build server"}),
           {ok, CommentedContent} = file:read_file(P),
-          ?assertEqual(iolist_to_binary([?HEADER_25519, "\n",
-                                         <<"a@h ", (base64:encode(K))/binary, " build server\n">>]),
+          ?assertEqual(iolist_to_binary(<<"a@h 25519 ", (base64:encode(K))/binary, " build server\n">>),
                        CommentedContent),
           ?assertEqual({ok, P}, noisegate_keys:add_peer(<<"a@h">>, K, O#{comment => <<"build server">>})),
           ?assertEqual(allowed, noisegate_keys:check_peer(<<"a@h">>, K, O)),
@@ -770,15 +783,13 @@ static_authorized_keys_test_() ->
           ?assertEqual(allowed, noisegate_keys:check_peer(<<"a@h">>, K, O)),
           ?assertEqual(allowed, noisegate_keys:check_peer(<<"b@h">>, K, O))
       end},
-     {"authorized lines with a header line are accepted",
+     {"authorized lines with a curve field are accepted",
       fun() ->
           K1 = new_pub(), K2 = new_pub(), K3 = new_pub(),
-          Lines = [?HEADER_25519, "\n",
-                   "a@h ", binary_to_list(base64:encode(K1)), "\n",
-                   "b@h ", binary_to_list(base64:encode(K2)), " worker\n\n"],
+          Lines = ["a@h 25519 ", binary_to_list(base64:encode(K1)), "\n",
+                   "b@h 25519 ", binary_to_list(base64:encode(K2)), " worker\n\n"],
           O = #{authorized_keys => [Lines,
-                                    [?HEADER_25519, "\n",
-                                     "c@h ", binary_to_list(base64:encode(K3))]],
+                                    ["c@h 25519 ", binary_to_list(base64:encode(K3))]],
                 node_name => <<"me@h">>},
           [?assertEqual(allowed, noisegate_keys:check_peer(N, K, O)) ||
               {N, K} <- [{<<"a@h">>, K1}, {<<"b@h">>, K2}, {<<"c@h">>, K3}]],
@@ -789,6 +800,18 @@ static_authorized_keys_test_() ->
                                 N =:= <<"b@h">> andalso C =:= <<"worker">>
                             end, Entries))
       end},
+     {"tuples accept the curve as a token string too",
+      fun() ->
+          K1 = new_pub(),
+          {KP384, _} = new_pair(dhp384),
+          O = #{authorized_keys => [{<<"a@h">>, <<"25519">>, base64:encode(K1)},
+                                    {"b@h", "P384", KP384}],
+                node_name => <<"me@h">>},
+          ?assertEqual(allowed, noisegate_keys:check_peer(<<"a@h">>, K1, O)),
+          ?assertEqual(allowed, noisegate_keys:check_peer(<<"b@h">>, KP384, O#{curve => dhp384})),
+          ?assertEqual(unknown_name, noisegate_keys:check_peer(<<"b@h">>, KP384, O)),
+          {ok, [_, #{curve := dhp384}], []} = noisegate_keys:list_peers(O)
+      end},
      {"entries without a curve are skipped with a warning",
       fun() ->
           K = new_pub(),
@@ -796,7 +819,8 @@ static_authorized_keys_test_() ->
                 node_name => <<"me@h">>},
           {R, Logs} = with_log(fun() -> noisegate_keys:check_peer(<<"a@h">>, K, O) end),
           ?assertEqual(unknown_name, R),
-          ?assert(lists:any(fun(M) -> string:find(M, "without a curve") =/= nomatch end, Logs))
+          ?assert(lists:any(fun(M) -> string:find(M, "malformed authorized_keys entry") =/= nomatch
+                            end, Logs))
       end},
      {"no default authorized.d when only authorized_keys is set",
       fun() -> with_dir(fun(B) ->

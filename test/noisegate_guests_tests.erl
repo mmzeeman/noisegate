@@ -74,8 +74,7 @@ init_test_() ->
           ?assertEqual(8#600, mode(KeyFile)),
           {ok, Info} = noisegate_keys:load_or_generate(<<"a@h">>, (keys_opts(K, A))#{generate => false}),
           Pub = noisegate_keys:public(Info),
-          [Header, Line, FpLine] = binary:split(string:trim(Out), <<"\n">>, [global]),
-          ?assertEqual(noisegate_keys:key_header(dh25519), Header),
+          [Line, FpLine] = binary:split(string:trim(Out), <<"\n">>, [global]),
           ?assertEqual(string:trim(noisegate_keys:authorized_line(<<"a@h">>, Pub, dh25519)), Line),
           ?assert(contains(FpLine, "# fingerprint SHA256:")),
           ?assert(contains(FpLine, fp(Pub))),
@@ -134,10 +133,10 @@ add_test_() ->
           {0, Out, <<>>} = add(["p1@h", b64(P1), "--comment", "first one"], G),
           ?assert(contains(Out, "added")),
           ?assert(contains(Out, fp(P1))),
-          {0, Out2, _} = add(["--line", "p2@h " ++ b64(P2) ++ " some comment"], G),
+          {0, Out2, _} = add(["--line", "p2@h 25519 " ++ b64(P2) ++ " some comment"], G),
           ?assert(contains(Out2, fp(P2))),
           {0, Out4, _} = run(["add", "-" | G],
-                             #{stdin => <<"\n# fingerprint x\np3@h ", (base64:encode(P3))/binary, "\n\n">>}),
+                             #{stdin => <<"\n# fingerprint x\np3@h 25519 ", (base64:encode(P3))/binary, "\n\n">>}),
           ?assert(contains(Out4, fp(P3))),
           O = keys_opts(K, A),
           [?assertEqual(allowed, noisegate_keys:check_peer(N, P, O))
@@ -186,7 +185,7 @@ add_test_() ->
      {"stdin with two lines -> usage error, nothing written",
       fun() -> with_dir(fun(B) ->
           {_K, A, G} = node_dirs(B, "b"),
-          L = fun(N) -> ["p", N, "@h ", b64(new_pub()), "\n"] end,
+          L = fun(N) -> ["p", N, "@h 25519 ", b64(new_pub()), "\n"] end,
           Stdin = unicode:characters_to_binary([L("1"), L("2")]),
           ?assertMatch({2, <<>>, _}, run(["add", "-" | G], #{stdin => Stdin})),
           ?assertMatch({2, <<>>, _}, run(["add", "-" | G], #{stdin => <<"\n">>})),
@@ -196,7 +195,7 @@ add_test_() ->
       fun() -> with_dir(fun(B) ->
           {_K, _A, G} = node_dirs(B, "b"),
           Key = new_pub(),
-          Line = unicode:characters_to_binary(["a@h ", b64(Key), "\n"]),
+          Line = unicode:characters_to_binary(["a@h 25519 ", b64(Key), "\n"]),
           {0, _, _} = run(["add", "-" | G], #{stdin => fun() -> Line end})
       end) end}].
 
@@ -374,8 +373,8 @@ usage_test_() ->
           {_K, _A, G} = node_dirs(B, "a"),
           Key = new_pub(),
           {0, InitOut, <<>>} = run(["init", "-q", "--node", "a@h" | G]),
-          ?assertEqual(2, length(binary:split(InitOut, <<"\n">>, [global, trim_all]))),
-          ?assertEqual(noisegate_keys:key_header(dh25519), hd(binary:split(InitOut, <<"\n">>))),
+          [Only] = binary:split(InitOut, <<"\n">>, [global, trim_all]),
+          ?assertMatch(<<"a@h 25519 ", _/binary>>, Only),
           {0, AddOut, <<>>} = add(["b@h", b64(Key), "-q"], G),
           ?assertEqual(list_to_binary(fp(Key) ++ "\n"), AddOut),
           {0, <<>>, <<>>} = run(["remove", "-q", "b@h" | G])

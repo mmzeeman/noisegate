@@ -164,14 +164,14 @@ usage() ->
     "Commands:\n"
     "  init --node NAME [--curve CURVE] [--no-generate]\n"
     "                                     create the directories and the identity key\n"
-    "                                     (default curve: 25519), print the key file header,\n"
-    "                                     this node's authorized line and fingerprint\n"
+    "                                     (default curve: 25519), print this node's\n"
+    "                                     authorized line (name, curve, key) and fingerprint\n"
     "  add NAME KEY --curve CURVE [--comment TEXT] [--fingerprint FP]\n"
-    "  add --line \"[header\n]NAME KEY [comment]\" [--curve CURVE] [--fingerprint FP]\n"
+    "  add --line \"NAME CURVE KEY [comment]\" [--curve CURVE] [--fingerprint FP]\n"
     "  add -                              read the output of init/show --self from stdin\n"
-    "                                     (a noisegate-key header line, then NAME KEY;\n"
-    "                                     lines starting with # are ignored); the curve of\n"
-    "                                     the key comes from the header or --curve\n"
+    "                                     (a NAME CURVE KEY line; lines starting with\n"
+    "                                     # are ignored); the curve of the key comes\n"
+    "                                     from the line or --curve\n"
     "  remove NAME [--fingerprint FP | --all]\n"
     "  show NAME                          authorized entries for NAME\n"
     "  show --self --node NAME            this node's own authorized line and fingerprint\n"
@@ -241,9 +241,8 @@ identity_output(Node, Info, O) ->
                        trailing, "\n"),
     Fp = noisegate_keys:fingerprint(Info),
     case maps:is_key(quiet, O) of
-        true -> [noisegate_keys:key_header(Curve), "\n", Line, "\n"];
-        false -> [noisegate_keys:key_header(Curve), "\n", Line, "\n",
-                  "# fingerprint ", Fp, "\n"]
+        true -> [Line, "\n"];
+        false -> [Line, "\n", "# fingerprint ", Fp, "\n"]
     end.
 
 cmd_show_self(O) ->
@@ -261,9 +260,9 @@ cmd_show_self(O) ->
 %%% add
 
 cmd_add(O, Pos, Env) ->
-    {Name0, Key0, LineComment, HeaderCurve} = add_input(O, Pos, Env),
+    {Name0, Key0, LineComment, LineCurve} = add_input(O, Pos, Env),
     Name = valid_name(Name0),
-    Curve = add_curve(O, HeaderCurve),
+    Curve = add_curve(O, LineCurve),
     Key = decode_key(Key0, Curve),
     Comment = comment(O, LineComment),
     Fp = noisegate_keys:fingerprint(Key),
@@ -300,11 +299,10 @@ add_input(O, Pos, Env) ->
         {error, _} -> throw({usage, "add: expected NAME KEY, --line LINE, or -"})
     end.
 
-%% The curve of the key comes from the `noisegate-key 1 <Curve>` header line of
-%% the input (the output of `init` and `show --self` carries it), or from the
-%% --curve option. Both together must agree. Without either, the default curve
-%% 25519 is used.
-add_curve(O, HeaderCurve) ->
+%% The curve of the key comes from the curve field of the input line (the
+%% output of `init` and `show --self` carries it), or from the --curve option.
+%% Both together must agree. Without either, the default curve 25519 is used.
+add_curve(O, LineCurve) ->
     OptCurve = case maps:find(curve, O) of
                    {ok, Str} ->
                        case noisegate_curves:from_token(string:trim(Str)) of
@@ -314,7 +312,7 @@ add_curve(O, HeaderCurve) ->
                    error ->
                        undefined
                end,
-    case {OptCurve, HeaderCurve} of
+    case {OptCurve, LineCurve} of
         {undefined, undefined} ->
             dh25519;
         {undefined, Curve} ->
@@ -323,41 +321,37 @@ add_curve(O, HeaderCurve) ->
             Curve;
         {Curve, Curve} ->
             Curve;
-        {Opt, Header} ->
-            throw({usage, io_lib:format("curve mismatch: --curve ~ts but the input header "
+        {Opt, Line} ->
+            throw({usage, io_lib:format("curve mismatch: --curve ~ts but the input line "
                                         "says ~ts", [noisegate_curves:token(Opt),
-                                                     noisegate_curves:token(Header)])})
+                                                     noisegate_curves:token(Line)])})
     end.
 
-%% Splits the input into a `noisegate-key 1 <Curve>` header line (optional) and
-%% one authorized line `NAME KEY [comment]`.
+%% Splits the input into one entry line `NAME CURVE KEY [comment]'; the curve
+%% field is part of the line.
 parse_line(Text) ->
     Lines = [L || L <- string:split(Text, "\n", all), string:trim(L) =/= "",
                   hd(string:trim(L)) =/= $#],
     case Lines of
-        [First | Rest = [_ | _]] ->
-            case noisegate_curves:parse_key_header(unicode:characters_to_binary(First)) of
-                {ok, Curve} ->
-                    {Name, Key, Comment} = entry_line(hd(Rest)),
-                    {Name, Key, Comment, Curve};
-                {error, _} ->
-                    throw({usage, "expected a noisegate-key header line followed by "
-                                  "NAME KEY [comment]"})
-            end;
         [Only] ->
-            {Name, Key, Comment} = entry_line(Only),
-            {Name, Key, Comment, undefined};
+            entry_line(Only);
         _ ->
-            throw({usage, "expected a line of the form: NAME KEY [comment]"})
+            throw({usage, "expected a line of the form: NAME CURVE KEY [comment]"})
     end.
 
 entry_line(Line) ->
     Trimmed = string:trim(Line),
     case string:lexemes(Trimmed, " \t") of
-        [N, K | C] ->
-            {N, K, case C of [] -> none; _ -> lists:flatten(lists:join(" ", C)) end};
+        [N, CurveStr, K | C] ->
+            case noisegate_curves:from_token(CurveStr) of
+                {ok, Curve} ->
+                    {N, K, case C of [] -> none; _ -> lists:flatten(lists:join(" ", C)) end,
+                     Curve};
+                error ->
+                    throw({usage, "unknown curve: " ++ printable(CurveStr)})
+            end;
         _ ->
-            throw({usage, "expected a line of the form: NAME KEY [comment]"})
+            throw({usage, "expected a line of the form: NAME CURVE KEY [comment]"})
     end.
 
 stdin_text(Env) ->
@@ -660,14 +654,11 @@ format_reason({not_regular_file, Path}) ->
 format_reason({bad_key, Path}) ->
     io_lib:format("invalid key file ~ts", [Path]);
 format_reason({old_key_format, Path}) ->
-    io_lib:format("~ts is in the old key file format without a curve header; regenerate the key",
-                  [Path]);
+    io_lib:format("~ts is in the old key file format without a curve in the entry line; "
+                  "regenerate the key", [Path]);
 format_reason({unknown_curve, Path, Token}) ->
     io_lib:format("~ts names the unknown curve ~ts; supported curves are 25519, 448, P384, "
                   "P521, BP384 and BP512", [Path, Token]);
-format_reason({bad_key_version, Path, Version}) ->
-    io_lib:format("~ts has unsupported key file version ~ts; regenerate the key",
-                  [Path, Version]);
 format_reason({bad_key_length, Path, Curve, Expected}) ->
     io_lib:format("~ts does not hold a ~b-byte key for curve ~ts",
                   [Path, Expected, noisegate_curves:token(Curve)]);

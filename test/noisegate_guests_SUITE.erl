@@ -60,14 +60,13 @@ has(Bin, Part) -> binary:match(Bin, list_to_binary(Part)) =/= nomatch.
 init_show_self(Config) ->
     G = dirs(Config, "n1"),
     {0, Out} = cmd(Config, ["init", "--node", "n1@h" | G]),
-    [Header, Line, FpLine] = binary:split(string:trim(Out), <<"\n">>, [global]),
-    ?assertEqual(<<"noisegate-key 1 25519">>, Header),
-    ?assertMatch(<<"n1@h ", _/binary>>, Line),
+    [Line, FpLine] = binary:split(string:trim(Out), <<"\n">>, [global]),
+    ?assertMatch(<<"n1@h 25519 ", _/binary>>, Line),
     ?assert(has(FpLine, "SHA256:")),
     ?assertEqual({0, Out}, cmd(Config, ["init", "--node", "n1@h" | G])),
     ?assertEqual({0, Out}, cmd(Config, ["show", "--self", "--node", "n1@h" | G])),
     {0, Q} = cmd(Config, ["show", "--self", "-q", "--node", "n1@h" | G]),
-    ?assertEqual(<<Header/binary, "\n", Line/binary, "\n">>, Q).
+    ?assertEqual(<<Line/binary, "\n">>, Q).
 
 add_check_remove(Config) ->
     GA = dirs(Config, "a"),
@@ -75,9 +74,9 @@ add_check_remove(Config) ->
     {0, _} = cmd(Config, ["init", "--node", "a@h" | GA]),
     {0, _} = cmd(Config, ["init", "--node", "b@h" | GB]),
     {0, OutA} = cmd(Config, ["init", "--node", "a@h" | GA]),
-    [_, LineA, <<"# fingerprint ", FpA/binary>>] =
+    [LineA, <<"# fingerprint ", FpA/binary>>] =
         binary:split(string:trim(OutA), <<"\n">>, [global]),
-    [Name, Key] = binary:split(LineA, <<" ">>),
+    [Name, _Curve, Key] = binary:split(LineA, <<" ">>),
     NameS = binary_to_list(Name), KeyS = binary_to_list(Key), FpS = binary_to_list(FpA),
     {4, <<>>} = cmd(Config, ["add", NameS, KeyS, "--fingerprint", "SHA256:AAAA" | GB]),
     {0, AddOut} = cmd(Config, ["add", NameS, KeyS, "--fingerprint", FpS | GB]),
@@ -103,7 +102,7 @@ add_from_stdin(Config) ->
     {0, OutA} = cmd(Config, ["init", "--node", "sa@h" | GA]),
     {0, AddOut} = cmd(Config, ["add", "-" | GB], OutA),
     ?assert(has(AddOut, "added")),
-    [_, _, <<"# fingerprint ", Fp/binary>>] =
+    [_, <<"# fingerprint ", Fp/binary>>] =
         binary:split(string:trim(OutA), <<"\n">>, [global]),
     {0, <<"ok\n">>} = cmd(Config, ["check", "sa@h", binary_to_list(Fp) | GB]),
     {2, <<>>} = cmd(Config, ["add", "-" | GB], <<"a@h AAAA\nb@h AAAA">>).
