@@ -394,9 +394,7 @@ read_key_content(Path) ->
             {error, {Reason, Path}}
     end.
 
-%% Reads the key file format: one line `name curve base64secret'. Files in
-%% the old formats (a `noisegate-key' header line, or a bare base64 key) must
-%% be regenerated.
+%% Reads the key file format: one line `name curve base64secret'.
 decode_key_file(Bin, Path) ->
     case [L || L <- binary:split(Bin, <<"\n">>, [global]), not blank(L)] of
         [Line] ->
@@ -406,21 +404,19 @@ decode_key_file(Bin, Path) ->
                 {ok, Secret} ?= identity_secret(B64, Curve, Path),
                 {ok, Curve, Secret}
             else
-                {error, old_key_format} -> {error, {old_key_format, Path}};
+                {error, wrong_key_format} -> {error, {wrong_key_format, Path}};
                 {error, _} = Error -> Error
             end;
         _ ->
-            {error, {old_key_format, Path}}
+            {error, {wrong_key_format, Path}}
     end.
 
 identity_line(Line) ->
     case fields(Line) of
-        [<<"noisegate-key">> | _] ->
-            {error, old_key_format};
         [Name, Token, B64] ->
             {ok, Name, Token, B64};
         _ ->
-            {error, old_key_format}
+            {error, wrong_key_format}
     end.
 
 identity_curve(Name, Token, Path) ->
@@ -957,9 +953,9 @@ load_pub_content(Dir, Path, Bin) ->
                                         "entry line ~ts, regenerate or rename the key",
                                         [noisegate_curves:token(PrefixCurve),
                                          noisegate_curves:token(LineCurve)]))];
-                {error, old_key_format} ->
-                    [skip(Path, {old_key_format, PrefixCurve},
-                          "old key file format without a curve in the entry line, "
+                {error, wrong_key_format} ->
+                    [skip(Path, {wrong_key_format, PrefixCurve},
+                          "wrong key file format without a curve in the entry line, "
                           "regenerate or rename the key")];
                 {error, Why} ->
                     [skip(Path, {malformed, Why}, io_lib:format("malformed entry: ~p", [Why]))]
@@ -976,23 +972,19 @@ skip(Path, Reason, Msg) ->
     warn(Path, Msg),
     {skip, #{file => Path, reason => Reason}}.
 
-%% Parses a key file: one entry line `name curve base64key [comment]'. Lines
-%% in the old formats (a `noisegate-key' header line, or fewer than three
-%% fields) must be regenerated.
+%% Parses a key file: one entry line `name curve base64key [comment]'.
 parse_pub_file(Bin) ->
     Lines = [L || L <- binary:split(Bin, <<"\n">>, [global]), not blank(L)],
     case Lines of
         [Line] ->
             case fields(Line) of
-                [<<"noisegate-key">> | _] ->
-                    {error, old_key_format};
                 [_, _, _ | _] = Fields ->
                     parse_entry_fields(Fields);
                 _ ->
-                    {error, old_key_format}
+                    {error, wrong_key_format}
             end;
         [] ->
-            {error, old_key_format};
+            {error, wrong_key_format};
         _ ->
             {error, not_one_line}
     end.
@@ -1000,8 +992,6 @@ parse_pub_file(Bin) ->
 parse_entry(Line) ->
     parse_entry_fields(fields(Line)).
 
-parse_entry_fields([<<"noisegate-key">> | _]) ->
-    {error, old_key_format};
 parse_entry_fields([Name, Token, B64 | Comment]) ->
     maybe
         {ok, Curve} ?= entry_curve(Name, Token),

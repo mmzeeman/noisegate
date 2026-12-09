@@ -153,25 +153,6 @@ identity_test_() ->
           ok = file:make_symlink(Real, filename:join(Dir, "id_noise")),
           ?assertMatch({error, {symlink_refused, _}}, noisegate_keys:load_or_generate(<<"a@h">>, O))
       end) end},
-     {"old formats must be regenerated",
-      fun() -> with_dir(fun(B) ->
-          O = keyopts(B),
-          Dir = maps:get(dir, O),
-          mkdir(Dir, 8#700),
-          Path = filename:join(Dir, "id_noise"),
-          %% A bare base64 key and a `noisegate-key' header line are both
-          %% from an older format.
-          OldCases =
-              [base64:encode(crypto:strong_rand_bytes(32)),
-               <<"noisegate-key 1 25519\n", (base64:encode(crypto:strong_rand_bytes(32)))/binary, "\n">>,
-               <<>>],
-          lists:foreach(fun(Content) ->
-              ok = file:write_file(Path, Content),
-              ok = file:change_mode(Path, 8#600),
-              ?assertEqual({error, {old_key_format, Path}},
-                           noisegate_keys:load_or_generate(<<"a@h">>, O))
-          end, OldCases)
-      end) end},
      {"unknown curve, wrong length, invalid base64 and invalid name",
       fun() -> with_dir(fun(B) ->
           O = keyopts(B),
@@ -184,12 +165,12 @@ identity_test_() ->
                {<<"a@h 25519 ", (base64:encode(crypto:strong_rand_bytes(31)))/binary, "\n">>,
                 {bad_key_length, Path, dh25519, 32}},
                {<<"a@h 25519 !!!notbase64!!!\n">>, {bad_key, Path}},
-               {<<"a@h 25519\n">>, {old_key_format, Path}},
+               {<<"a@h 25519\n">>, {wrong_key_format, Path}},
                {<<"../x@h 25519 ", (base64:encode(crypto:strong_rand_bytes(32)))/binary, "\n">>,
                 {bad_key, Path}},
                {<<"a@h 25519 ", (base64:encode(crypto:strong_rand_bytes(32)))/binary, "\n"
                   "a@h 25519 ", (base64:encode(crypto:strong_rand_bytes(32)))/binary, "\n">>,
-                {old_key_format, Path}}],
+                {wrong_key_format, Path}}],
           lists:foreach(fun({Content, Expected}) ->
               ok = file:write_file(Path, Content),
               ok = file:change_mode(Path, 8#600),
@@ -641,7 +622,7 @@ list_peers_test_() ->
           ?assertEqual(binary_to_list(noisegate_keys:fingerprint(K1)), Fp),
           ?assertEqual(filename:join(Dir, "25519_a.pub"), File),
           Reasons = maps:from_list([{filename:basename(F), R} || #{file := F, reason := R} <- Skips]),
-          ?assertEqual(#{"25519_bad.pub" => {old_key_format, dh25519},
+          ?assertEqual(#{"25519_bad.pub" => {wrong_key_format, dh25519},
                          "25519_big.pub" => too_large,
                          "25519_loose.pub" => group_or_other_writable,
                          "25519_link.pub" => symlink_refused},
