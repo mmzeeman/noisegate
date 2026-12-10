@@ -92,8 +92,9 @@ machine:
     rsync -a _build/default/lib/ alice.example.com:/opt/noisegate/lib/
     rsync -a tools/noisegate_guests alice.example.com:/usr/local/bin/
 
-Repeat for bob, carol and dave. The escript needs the noisegate beams on
-its code path; `ERL_LIBS=/opt/noisegate/lib` covers that.
+Repeat for bob, carol and dave. The escript includes the herrie beams; it
+still needs the noisegate beams on its code path; `ERL_LIBS=/opt/noisegate/lib`
+covers that.
 
 ### 2. Create the identity (on each machine)
 
