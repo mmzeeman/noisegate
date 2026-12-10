@@ -301,7 +301,7 @@ opts_curve(Opts) ->
 generate(Name, Dir, Path, Curve, Opts) ->
     case mkdir_p(Dir, 8#700) of
         ok ->
-            case run_keygen(maps:get(keygen, Opts, fun() -> curve_keygen(Curve) end), Curve) of
+            case run_keygen(maps:get(keygen, Opts, undefined), Curve) of
                 {ok, Secret} ->
                     publish_key(Name, Dir, Path, Curve, Secret);
                 {error, _} = Error ->
@@ -340,12 +340,17 @@ publish_key(Name, Dir, Path, Curve, Secret) ->
 key_file_content(Name, Curve, Secret) ->
     [authorized_line(Name, Secret, Curve)].
 
-%% Key generation for a curve: OTP `crypto' is asked for the curve herrie
-%% maps it onto (see `herrie_crypto:ecdh_curve/1').
-curve_keygen(Curve) ->
-    crypto:generate_key(ecdh, noisegate_curves:crypto_curve(Curve)).
-
-%% The reason of a crashing keygen is deliberately dropped: it may contain key material.
+%% Key generation for a curve delegates to `herrie_keypair:new/1', which asks
+%% OTP `crypto' for the curve `herrie_crypto' maps it onto. A custom `keygen'
+%% fun (injected by tests and tools that must control the generated key) still
+%% returns a `{Public, Secret}' pair.
+run_keygen(undefined, Curve) ->
+    try herrie_keypair:new(Curve) of
+        KeyPair ->
+            {ok, herrie_keypair:seckey(KeyPair)}
+    catch
+        _:_ -> {error, keygen_failed}
+    end;
 run_keygen(Keygen, Curve) ->
     DhLen = noisegate_curves:dhlen(Curve),
     try Keygen() of
@@ -358,7 +363,7 @@ run_keygen(Keygen, Curve) ->
     end.
 
 key_info(Curve, Secret, Generated) ->
-    {Pub, _} = crypto:generate_key(ecdh, noisegate_curves:crypto_curve(Curve), Secret),
+    Pub = herrie_keypair:pubkey(herrie_keypair:new(Curve, Secret, undefined)),
     #{public => Pub,
       secret => fun() -> Secret end,
       curve => Curve,
