@@ -23,8 +23,10 @@
 % ("guests") of a node. A thin layer over `noisegate_keys`; it only edits files and
 % does not talk to a running node.
 %
-% Built as an escript (`rebar3 escriptize`). Uses only `noisegate_keys`, `crypto`,
-% `logger` and the standard library. Secret key material is never printed.
+% Built as an escript (`rebar3 escriptize`); the herrie beams are included in
+% the escript. Uses only `noisegate_keys` (and through it `herrie_keypair`),
+% `crypto`, `logger` and the standard library. Secret key material is never
+% printed.
 %
 % Exit codes: 0 ok, 1 not found, 2 usage error, 3 error (I/O, permissions,
 % invalid key file), 4 fingerprint mismatch.
