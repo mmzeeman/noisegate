@@ -659,7 +659,7 @@ list_peers_test_() ->
           {ok, Entries, []} = noisegate_keys:list_peers(O),
           Names = lists:sort([N || #{name := N} <- Entries]),
           ?assertEqual([<<"a@h">>, <<"b@h">>], Names),
-          [Files = [filename:basename(F) || #{file := F} <- Entries]],
+          _ = [Files = [filename:basename(F) || #{file := F} <- Entries]],
           ?assert(lists:member("25519_my_node_1.pub", Files)),
           ?assert(lists:member("25519_a.pub", Files))
       end) end},
