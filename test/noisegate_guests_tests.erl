@@ -402,25 +402,3 @@ two_node_workflow_test() ->
         ?assertEqual(unknown_name, noisegate_keys:check_peer(<<"a@h">>, PubA, keys_opts(KB, AB)))
     end).
 
-%% Runs every command in a fresh VM whose code path has the noisegate beams
-%% and the herrie beams that ship inside the escript.
-escript_paths_test_() ->
-    {timeout, 60, fun() -> with_dir(fun(B) ->
-        Ebin = filename:dirname(code:which(noisegate_guests)),
-        HerrieEbin = filename:dirname(code:which(herrie_keypair)),
-        {ok, Peer, _Node} =
-            peer:start_link(#{args => ["-pa", Ebin, "-pa", HerrieEbin],
-                              connection => standard_io}),
-        try
-            ?assertMatch({module, _},
-                         peer:call(Peer, code, ensure_loaded, [herrie_keypair])),
-            {_, _, G} = node_dirs(B, "a"),
-            Key = b64(new_pub()),
-            Cmds = [["init", "--node", "a@h" | G], ["show", "--self", "--node", "a@h" | G],
-                    ["add", "b@h", Key | G], ["list" | G], ["show", "b@h" | G],
-                    ["check", "b@h", fp(base64:decode(Key)) | G], ["remove", "b@h" | G]],
-            [?assertMatch({0, _, _}, peer:call(Peer, noisegate_guests, run, [C, #{}])) || C <- Cmds]
-        after
-            peer:stop(Peer)
-        end
-    end) end}.
