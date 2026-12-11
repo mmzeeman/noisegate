@@ -655,8 +655,8 @@ format_reason({not_regular_file, Path}) ->
     io_lib:format("~ts is not a regular file", [Path]);
 format_reason({bad_key, Path}) ->
     io_lib:format("invalid key file ~ts", [Path]);
-format_reason({old_key_format, Path}) ->
-    io_lib:format("~ts is in the old key file format without a curve in the entry line; "
+format_reason({wrong_key_format, Path}) ->
+    io_lib:format("~ts is not a valid `noisegate-secret <curve> <private key>' line; "
                   "regenerate the key", [Path]);
 format_reason({unknown_curve, Path, Token}) ->
     io_lib:format("~ts names the unknown curve ~ts; supported curves are 25519, 448, P384, "

@@ -117,5 +117,7 @@ exit_codes(Config) ->
 no_secret_in_output(Config) ->
     G = dirs(Config, "sec"),
     {0, Out} = cmd(Config, ["init", "--node", "sec@h" | G]),
-    {ok, Secret} = file:read_file(filename:join(lists:nth(2, G), "id_noise")),
-    ?assertEqual(nomatch, binary:match(Out, string:trim(Secret))).
+    {ok, Content} = file:read_file(filename:join(lists:nth(2, G), "id_noise")),
+    [Line, _] = binary:split(Content, <<"\n">>, [global]),
+    [<<"noisegate-secret">>, _Token, B64] = binary:split(Line, <<" ">>, [global, trim_all]),
+    ?assertEqual(nomatch, binary:match(Out, B64)).

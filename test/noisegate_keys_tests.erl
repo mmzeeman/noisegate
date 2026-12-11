@@ -113,13 +113,13 @@ identity_test_() ->
           ?assertEqual(Sec, noisegate_keys:secret(Info2)),
           ?assertEqual([], dotfiles(Dir))
       end) end},
-     {"key file carries name, curve and secret in one line",
+     {"key file carries marker, curve and secret in one line",
       fun() -> with_dir(fun(B) ->
           O = keyopts(B),
           Path = filename:join(maps:get(dir, O), "id_noise"),
           {ok, _} = noisegate_keys:load_or_generate(<<"a@h">>, O),
           {ok, Content} = file:read_file(Path),
-          ?assertMatch([<<"a@h 25519 ", _B64/binary>>, <<>>],
+          ?assertMatch([<<"noisegate-secret 25519 ", _B64/binary>>, <<>>],
                        binary:split(Content, <<"\n">>, [global])),
           {ok, dh25519, Secret} = decode_stored(Path),
           {ok, Info2} = noisegate_keys:load_or_generate(<<"a@h">>, O),
@@ -153,23 +153,23 @@ identity_test_() ->
           ok = file:make_symlink(Real, filename:join(Dir, "id_noise")),
           ?assertMatch({error, {symlink_refused, _}}, noisegate_keys:load_or_generate(<<"a@h">>, O))
       end) end},
-     {"unknown curve, wrong length, invalid base64 and invalid name",
+     {"unknown curve, wrong length, invalid base64 and foreign line shapes",
       fun() -> with_dir(fun(B) ->
           O = keyopts(B),
           Dir = maps:get(dir, O),
           mkdir(Dir, 8#700),
           Path = filename:join(Dir, "id_noise"),
           Cases =
-              [{<<"a@h FOO ", (base64:encode(crypto:strong_rand_bytes(32)))/binary, "\n">>,
+              [{<<"noisegate-secret FOO ", (base64:encode(crypto:strong_rand_bytes(32)))/binary, "\n">>,
                 {unknown_curve, Path, <<"FOO">>}},
-               {<<"a@h 25519 ", (base64:encode(crypto:strong_rand_bytes(31)))/binary, "\n">>,
+               {<<"noisegate-secret 25519 ", (base64:encode(crypto:strong_rand_bytes(31)))/binary, "\n">>,
                 {bad_key_length, Path, dh25519, 32}},
-               {<<"a@h 25519 !!!notbase64!!!\n">>, {bad_key, Path}},
-               {<<"a@h 25519\n">>, {wrong_key_format, Path}},
-               {<<"../x@h 25519 ", (base64:encode(crypto:strong_rand_bytes(32)))/binary, "\n">>,
-                {bad_key, Path}},
-               {<<"a@h 25519 ", (base64:encode(crypto:strong_rand_bytes(32)))/binary, "\n"
-                  "a@h 25519 ", (base64:encode(crypto:strong_rand_bytes(32)))/binary, "\n">>,
+               {<<"noisegate-secret 25519 !!!notbase64!!!\n">>, {bad_key, Path}},
+               {<<"noisegate-secret 25519\n">>, {wrong_key_format, Path}},
+               {<<"a@h 25519 ", (base64:encode(crypto:strong_rand_bytes(32)))/binary, "\n">>,
+                {wrong_key_format, Path}},
+               {<<"noisegate-secret 25519 ", (base64:encode(crypto:strong_rand_bytes(32)))/binary, "\n"
+                  "noisegate-secret 25519 ", (base64:encode(crypto:strong_rand_bytes(32)))/binary, "\n">>,
                 {wrong_key_format, Path}}],
           lists:foreach(fun({Content, Expected}) ->
               ok = file:write_file(Path, Content),
@@ -197,8 +197,8 @@ identity_test_() ->
               ?assertEqual(Pub0, noisegate_keys:public(Info)),
               {ok, Content} = file:read_file(filename:join(Dir, "id_noise")),
               [Line, _] = binary:split(Content, <<"\n">>, [global]),
-              [Name, Token, B64] = binary:split(Line, <<" ">>, [global, trim_all]),
-              ?assertEqual(<<"a@h">>, Name),
+              [Marker, Token, B64] = binary:split(Line, <<" ">>, [global, trim_all]),
+              ?assertEqual(<<"noisegate-secret">>, Marker),
               ?assertEqual(iolist_to_binary(noisegate_curves:token(Curve)), Token),
               ?assertEqual(Sec0, base64:decode(B64)),
               ?assertEqual(noisegate_curves:dhlen(Curve), byte_size(Sec0)),
@@ -278,11 +278,11 @@ identity_test_() ->
           [?assertEqual(nomatch, string:find(All, F, leading), F) || F <- Forbidden]
       end) end}].
 
-%% Decodes a stored identity file: one `name curve base64secret' line.
+%% Decodes a stored identity file: one `noisegate-secret curve base64secret' line.
 decode_stored(Path) ->
     {ok, Content} = file:read_file(Path),
     [Line, _] = binary:split(Content, <<"\n">>, [global]),
-    [_Name, Token, B64] = binary:split(Line, <<" ">>, [global, trim_all]),
+    [<<"noisegate-secret">>, Token, B64] = binary:split(Line, <<" ">>, [global, trim_all]),
     case noisegate_curves:from_token(binary_to_list(Token)) of
         {ok, Curve} -> {ok, Curve, base64:decode(B64)};
         error -> {error, {unknown_curve, Token}}
@@ -290,7 +290,8 @@ decode_stored(Path) ->
 
 %% Content of an identity file for `Curve' and `Secret'.
 id_file_content(Curve, Secret) ->
-    iolist_to_binary(noisegate_keys:authorized_line(<<"a@h">>, Secret, Curve)).
+    iolist_to_binary(["noisegate-secret ", noisegate_curves:token(Curve), " ",
+                      base64:encode(Secret), "\n"]).
 
 watch(Dir, Parent, Loose) ->
     receive

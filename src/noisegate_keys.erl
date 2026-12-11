@@ -312,7 +312,7 @@ generate(Name, Dir, Path, Curve, Opts) ->
     end.
 
 publish_key(Name, Dir, Path, Curve, Secret) ->
-    case publish(Dir, Path, 8#600, [key_file_content(Name, Curve, Secret)]) of
+    case publish(Dir, Path, 8#600, [key_file_content(Curve, Secret)]) of
         ok ->
             Info = key_info(Curve, Secret, true),
             Pub = public(Info),
@@ -335,10 +335,16 @@ publish_key(Name, Dir, Path, Curve, Secret) ->
             {error, {write_failed, Reason, Path}}
     end.
 
-%% The key file: one line `name curve base64secret'. The file name carries no
-%% meaning: the curve is in the line.
-key_file_content(Name, Curve, Secret) ->
-    [authorized_line(Name, Secret, Curve)].
+%% The identity key file: one line `noisegate-secret <curve> <base64secret>'.
+%% The `noisegate-secret' marker keeps this format apart from the authorized
+%% line format: the two can never be mistaken for each other. The file name
+%% carries no meaning: the curve is in the line.
+key_file_content(Curve, Secret) ->
+    [secret_line(Curve, Secret)].
+
+secret_line(Curve, Secret) ->
+    iolist_to_binary(["noisegate-secret ", noisegate_curves:token(Curve), " ",
+                      base64:encode(Secret), "\n"]).
 
 %% Key generation for a curve delegates to `herrie_keypair:new/1', which asks
 %% OTP `crypto' for the curve `herrie_crypto' maps it onto. A custom `keygen'
@@ -399,13 +405,17 @@ read_key_content(Path) ->
             {error, {Reason, Path}}
     end.
 
-%% Reads the key file format: one line `name curve base64secret'.
+%% Reads the identity key file format: one line
+%% `noisegate-secret <curve> <base64secret>'. The marker keeps the private
+%% key format apart from the authorized line format: a private key line
+%% dropped into an authorized directory is refused, and an authorized line is
+%% not a valid identity key.
 decode_key_file(Bin, Path) ->
     case [L || L <- binary:split(Bin, <<"\n">>, [global]), not blank(L)] of
         [Line] ->
             maybe
-                {ok, Name, Token, B64} ?= identity_line(Line),
-                {ok, Curve} ?= identity_curve(Name, Token, Path),
+                {ok, Token, B64} ?= identity_line(Line),
+                {ok, Curve} ?= identity_curve(Token, Path),
                 {ok, Secret} ?= identity_secret(B64, Curve, Path),
                 {ok, Curve, Secret}
             else
@@ -418,23 +428,18 @@ decode_key_file(Bin, Path) ->
 
 identity_line(Line) ->
     case fields(Line) of
-        [Name, Token, B64] ->
-            {ok, Name, Token, B64};
+        [<<"noisegate-secret">>, Token, B64] ->
+            {ok, Token, B64};
         _ ->
             {error, wrong_key_format}
     end.
 
-identity_curve(Name, Token, Path) ->
-    case valid_node_name(Name) of
-        false ->
-            {error, {bad_key, Path}};
-        true ->
-            case noisegate_curves:from_token(binary_to_list(Token)) of
-                {ok, Curve} ->
-                    {ok, Curve};
-                error ->
-                    {error, {unknown_curve, Path, Token}}
-            end
+identity_curve(Token, Path) ->
+    case noisegate_curves:from_token(binary_to_list(Token)) of
+        {ok, Curve} ->
+            {ok, Curve};
+        error ->
+            {error, {unknown_curve, Path, Token}}
     end.
 
 identity_secret(B64, Curve, Path) ->

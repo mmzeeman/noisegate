@@ -475,7 +475,7 @@ both to the container through volume mounts:
       name: noisegate-identity
     stringData:
       id_noise: |
-        alice@alice.default.svc.cluster.local 25519 <base64 private identity key>
+        noisegate-secret 25519 <base64 private identity key>
     ---
     apiVersion: v1
     kind: Secret
@@ -722,19 +722,23 @@ must run herrie 1.1.0 or newer for them.
 
 ### Key files and authorized-key naming
 
-Every key file and authorized entry uses the same line shape, in a fixed
-order: name, curve, key:
+Identity key files and authorized entries use different line shapes, so the
+two can never be mistaken for each other:
 
-    <Name> <Curve> <base64 key bytes> [comment]
+    noisegate-secret <Curve> <base64 secret bytes>    (identity key file)
+    <Name> <Curve> <base64 key bytes> [comment]       (authorized line)
 
 The curve is the curve token (`25519`, `448`, `P384`, `P521`, `BP384` or
-`BP512`). For an identity (private) key file the key bytes are the
-`dhlen`-byte secret key and the name is the node's own name; the file lives in
-the key directory with mode 0600 and is named `id_noise` by default
-(configurable with `key_file` or `NOISEGATE_KEY_FILE`). The file name carries
-no meaning: the loader takes the curve from the line and rejects a file whose
-curve names a different curve than the requested one. Keys are generated with
-`noisegate_guests init --curve CURVE` (default `25519`).
+`BP512`). An identity (private) key file holds the `dhlen`-byte secret key;
+the file lives in the key directory with mode 0600 and is named `id_noise` by
+default (configurable with `key_file` or `NOISEGATE_KEY_FILE`). The
+`noisegate-secret` marker makes a private key line dropped into an authorized
+directory a parse error instead of a valid entry, and an authorized line is
+refused as an identity key: the two formats can never be swapped silently.
+The file name carries no meaning: the loader takes the curve from the line
+and rejects a file whose curve names a different curve than the requested
+one. Keys are generated with `noisegate_guests init --curve CURVE`
+(default `25519`).
 
 Authorized public key files are named `<Curve>_<Name>.pub`, for example
 `25519_bob@host.pub` or `P384_carol@host.pub`. The prefix is the curve token
