@@ -392,13 +392,10 @@ expand_env({env, Var, Default}) ->
         {error, _} = Error -> Error
     end;
 expand_env({file, Path}) ->
-    case expand_env(Path) of
-        {ok, Resolved} ->
+    case expand_env(Path) of {ok, Resolved} ->
             file_value(Resolved);
-        missing ->
-            {error, {file_error, Path}};
-        {error, _} = Error ->
-            Error
+        missing -> {error, {file_error, Path}};
+        {error, _} = Error -> Error
     end;
 expand_env(Value) when is_list(Value), Value =/= [], not is_integer(hd(Value)) ->
     expand_env_items(Value, []);
