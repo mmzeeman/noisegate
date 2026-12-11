@@ -102,7 +102,8 @@ covers that.
         --dir /var/lib/noisegate/alice
 
 This creates the key directory and the identity key (`id_noise`, mode 600;
-the directory mode 700), and prints this node's authorized line and the
+the directory mode 700) plus a copy of this node's own authorized line as
+`<Curve>_<Name>.pub` (mode 644), and prints the authorized line and the
 fingerprint:
 
     alice@alice.example.com 25519 <base64 public key>
@@ -112,7 +113,9 @@ The identity key is a Curve25519 key by default; `--curve CURVE` generates
 keys for the other curves (`448`, `P384`, `P521`, `BP384`, `BP512`). Without
 `--dir` the tool uses `$NOISEGATE_DIR`, then the user config directory.
 Repeat on bob, carol and dave with their own names and directories. Use
-`--no-generate` to create only the directories.
+`--no-generate` to create only the directories. To authorize a node on
+another machine, copy its `<Curve>_<Name>.pub` file into the authorized
+directory, or pass its printed authorized line to `add`.
 
 ### 3. Exchange and install the public lines
 

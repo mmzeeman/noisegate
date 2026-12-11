@@ -317,10 +317,12 @@ publish_key(Name, Dir, Path, Curve, Secret) ->
             Info = key_info(Curve, Secret, true),
             Pub = public(Info),
             Fp = fingerprint(Info),
+            PubPath = publish_own_pub(Name, Dir, Curve, Pub),
             logger:notice("noisegate_keys: generated new identity key ~ts~n"
-                          "Add this line to the authorized directory of other nodes:~n~ts"
+                          "Add this line to the authorized directory of other nodes,~n"
+                          "or copy ~ts:~n~ts"
                           "Fingerprint: ~ts",
-                          [Path, authorized_line(Name, Pub, Curve), Fp]),
+                          [Path, PubPath, authorized_line(Name, Pub, Curve), Fp]),
             {ok, Info};
         {error, eexist} ->
             case read_key(Path) of
@@ -333,6 +335,38 @@ publish_key(Name, Dir, Path, Curve, Secret) ->
             end;
         {error, Reason} ->
             {error, {write_failed, Reason, Path}}
+    end.
+
+%% Convenience copy of this node's own authorized line, written next to the
+%% identity key as `<Curve>_<Name>.pub' (mode 0644). It can be copied verbatim
+%% into an authorized directory, or its one-line content passed around as
+%% text. It is informational only: it is never read back, the identity key
+%% file stays the single source of truth, and a stale copy is replaced when
+%% the key is regenerated. A failure to write it is logged, never fatal.
+publish_own_pub(Name, Dir, Curve, Pub) ->
+    Path = filename:join(Dir, noisegate_curves:authorized_file_name(Curve, Name)),
+    Line = authorized_line(Name, Pub, Curve),
+    case publish(Dir, Path, 8#644, [Line]) of
+        ok ->
+            ok;
+        {error, eexist} ->
+            case file:read_file(Path) of
+                {ok, Line} ->
+                    ok;
+                _ ->
+                    replace_own_pub(Path, Line)
+            end;
+        {error, Reason} ->
+            logger:warning("noisegate_keys: could not write ~ts: ~p", [Path, Reason])
+    end,
+    Path.
+
+replace_own_pub(Path, Line) ->
+    case file:write_file(Path, [Line]) of
+        ok ->
+            file:change_mode(Path, 8#644);
+        {error, Reason} ->
+            logger:warning("noisegate_keys: could not update ~ts: ~p", [Path, Reason])
     end.
 
 %% The identity key file: one line `noisegate-secret <curve> <base64secret>'.

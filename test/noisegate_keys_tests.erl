@@ -125,6 +125,25 @@ identity_test_() ->
           {ok, Info2} = noisegate_keys:load_or_generate(<<"a@h">>, O),
           ?assertEqual(Secret, noisegate_keys:secret(Info2))
       end) end},
+     {"own public key written as <Curve>_<Name>.pub next to the identity key",
+      fun() -> with_dir(fun(B) ->
+          O = keyopts(B),
+          Dir = maps:get(dir, O),
+          {ok, Info1} = noisegate_keys:load_or_generate(<<"a@h">>, O),
+          Pub1 = noisegate_keys:public(Info1),
+          Path = filename:join(Dir, "25519_a@h.pub"),
+          ?assertEqual(8#644, mode(Path)),
+          {ok, Content1} = file:read_file(Path),
+          ?assertEqual(noisegate_keys:authorized_line(<<"a@h">>, Pub1, dh25519), Content1),
+          %% Regenerating the identity key replaces a stale copy.
+          {Pub2, Sec2} = new_pair(dh25519),
+          ok = file:delete(filename:join(Dir, "id_noise")),
+          {ok, Info2} = noisegate_keys:load_or_generate(
+                          <<"a@h">>, O#{keygen => fun() -> {Pub2, Sec2} end}),
+          ?assertEqual(Pub2, noisegate_keys:public(Info2)),
+          {ok, Content2} = file:read_file(Path),
+          ?assertEqual(noisegate_keys:authorized_line(<<"a@h">>, Pub2, dh25519), Content2)
+      end) end},
      {"existing directory mode is never loosened",
       fun() -> with_dir(fun(B) ->
           O = keyopts(B),
@@ -258,8 +277,8 @@ identity_test_() ->
           {ok, _} = noisegate_keys:load_or_generate(<<"a@h">>, O#{keygen => Check}),
           ?assertEqual([], dotfiles(Dir)),
           {ok, #file_info{size = Size}} = file:read_file_info(filename:join(Dir, "id_noise")),
-          %% `a@h 25519 ` (10) + base64 of 32 bytes (44) + `\n`
-          ?assertEqual(55, Size)
+          %% `noisegate-secret 25519 ` (23) + base64 of 32 bytes (44) + `\n`
+          ?assertEqual(68, Size)
       end) end},
      {"secret never logged",
       fun() -> with_dir(fun(B) ->
