@@ -43,18 +43,18 @@ init_per_testcase(Case, Config) ->
     InitiatorOpts = case Case of
                         rekey -> [{"rekey_after", "frames:50"}];
                         isolated_settings ->
-                            [{"suite", "chachapoly_blake2b"},
+                            [{"suite", "chachapoly_blake2b_448"},
                              {"accept_suites",
-                              "chachapoly_blake2b,aesgcm_sha256,aesgcm_sha512,aesgcm_blake2b"}];
+                              "chachapoly_blake2b,aesgcm_sha512,aesgcm_blake2b"}];
                         _ -> []
                     end,
     ResponderOpts = case Case of
                         max_pending -> [{"max_pending", "2"}];
                         rekey -> [{"rekey_after", "frames:50"}];
                         isolated_settings ->
-                            [{"suite", "aesgcm_sha256"},
+                            [{"suite", "aesgcm_blake2b_448"},
                              {"accept_suites",
-                              "chachapoly_blake2b,aesgcm_sha256,aesgcm_sha512,aesgcm_blake2b"}];
+                              "chachapoly_blake2b,aesgcm_sha512,aesgcm_blake2b"}];
                         _ -> []
                     end,
     {PeerA, NodeA, NameA, DirA, AuthA, KeyA} =
@@ -176,20 +176,22 @@ unauthorized_and_name_binding(Config) ->
 
 supported_suites(Config) ->
     Root = ?config(case_root, Config),
-    Suites = ["chachapoly_blake2b", "aesgcm_sha512", "aesgcm_sha256",
-              "aesgcm_blake2b"],
+    %% The suites on the default curve (448); `aesgcm_sha256' exists only
+    %% for 25519 and cannot be a node suite here.
+    Suites = ["chachapoly_blake2b_448", "aesgcm_sha512_448",
+              "aesgcm_blake2b_448"],
     lists:foreach(
       fun(Suite) ->
               Pair = start_pair(Root, "suite_" ++ Suite,
                                 [{"suite", Suite}],
                                 [{"accept_suites",
-                                  "chachapoly_blake2b,aesgcm_sha512,aesgcm_sha256,aesgcm_blake2b"}]),
+                                  "chachapoly_blake2b,aesgcm_sha512,aesgcm_blake2b"}]),
               {PeerA, _NodeA, _PeerB, NodeB} = Pair,
               ?assertEqual(pong, peer:call(PeerA, net_adm, ping, [NodeB])),
               stop_pair(Pair)
       end, Suites),
     DefaultOnly = start_pair(Root, "suite_reject",
-                             [{"suite", "chachapoly_blake2b"}], []),
+                             [{"suite", "aesgcm_blake2b_448"}], []),
     {PeerA1, _NodeA1, _PeerB1, NodeB1} = DefaultOnly,
     ?assertEqual(pang, peer:call(PeerA1, net_adm, ping, [NodeB1])),
     stop_pair(DefaultOnly),
@@ -367,8 +369,8 @@ isolated_settings(Config) ->
     ?assertMatch({ok, _}, peer:call(PeerA, noisegate_dist_config, key_info, [])),
     ?assertEqual({error, not_ready},
                  peer:call(PeerA, noisegate_dist_config, get, [settings])),
-    ?assertEqual(chachapoly_blake2b, SuiteA),
-    ?assertEqual(aesgcm_sha256, SuiteB),
+    ?assertEqual(chachapoly_blake2b_448, SuiteA),
+    ?assertEqual(aesgcm_blake2b_448, SuiteB),
     ?assertNotEqual(DirA, DirB),
     ?assertEqual(pong, peer:call(PeerA, net_adm, ping, [NodeB], 30000)),
     ?assertEqual(pong, peer:call(PeerB, net_adm, ping, [NodeA], 30000)),
