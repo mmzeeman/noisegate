@@ -598,7 +598,7 @@ add_remove_test_() ->
           {Dir, O} = auth_opts(B),
           K = new_pub(),
           Line = noisegate_keys:authorized_line(<<"a@h">>, K, dh25519),
-          ?assertMatch(<<"a@h ", _/binary>>, Line),
+          ?assertMatch(<<"noisegate-25519 ", _/binary>>, Line),
           ?assertEqual($\n, binary:last(Line)),
           write_auth(Dir, "a.pub", <<"a@h">>, K),
           ?assertEqual(allowed, noisegate_keys:check_peer(<<"a@h">>, K, O))
