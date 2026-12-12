@@ -344,6 +344,9 @@ refusal_output_has_no_secrets_test(Config) ->
     {ok, RKeys} =
         noisegate_keys:load_or_generate(
           RName, #{dir => Dir,
+                   %% The stub key is a 25519 key; pin the curve so the
+                   %% default does not require a 448 key.
+                   curve => dh25519,
                    keygen => fun() -> {Pub, Secret} end}),
     LogFile = filename:join(Root, "r9_captured.log"),
     Handler = noisegate_accept_secret_check,

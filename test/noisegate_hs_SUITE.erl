@@ -234,7 +234,8 @@ responder_rejects_denied_initiator(Config) ->
     OtherKeyPair = herrie_keypair:new(dh25519),
     {ok, _} = noisegate_keys:add_peer(IName, herrie_keypair:pubkey(OtherKeyPair),
                                     #{authorized_dirs => [?config(r_auth, Config)],
-                                      node_name => IName}),
+                                      node_name => IName,
+                                      curve => dh25519}),
     ok = add_peer(RName, noisegate_keys:public(RKeys), ?config(i_auth, Config)),
     IOpts = initiator_opts(IName, ?config(i_auth, Config), aesgcm_sha512),
     ROpts = responder_opts(RName, ?config(r_auth, Config), aesgcm_sha512),
@@ -448,9 +449,12 @@ logs_do_not_contain_secret_key(Config) ->
     ok.
 
 identity(Root, Label, Name) ->
+    %% The shared identities use the `aesgcm_sha512' (25519) suite in the
+    %% tests below, so pin the curve instead of relying on the default.
     Dir = filename:join(Root, Label),
     Auth = filename:join(Dir, "authorized.d"),
-    {ok, Keys} = noisegate_keys:load_or_generate(Name, #{dir => Dir}),
+    {ok, Keys} = noisegate_keys:load_or_generate(Name, #{dir => Dir,
+                                                         curve => dh25519}),
     {Keys, Auth}.
 
 curve_identity(Root, Label, Name, Curve) ->
@@ -469,7 +473,8 @@ authorize_both(Config) ->
 add_peer(Name, Public, AuthDir) ->
     {ok, _Path} = noisegate_keys:add_peer(Name, Public,
                                         #{authorized_dirs => [AuthDir],
-                                          node_name => Name}),
+                                          node_name => Name,
+                                          curve => dh25519}),
     ok.
 
 add_peer(Name, Public, AuthDir, Curve) ->
