@@ -60,8 +60,8 @@ has(Bin, Part) -> binary:match(Bin, list_to_binary(Part)) =/= nomatch.
 init_show_self(Config) ->
     G = dirs(Config, "n1"),
     {0, Out} = cmd(Config, ["init", "--node", "n1@h" | G]),
-    [Line, FpLine] = binary:split(string:trim(Out), <<"\n">>),
-    ?assertMatch(<<"n1@h ", _/binary>>, Line),
+    [Line, FpLine] = binary:split(string:trim(Out), <<"\n">>, [global]),
+    ?assertMatch(<<"noisegate-448 ", _/binary>>, Line),
     ?assert(has(FpLine, "SHA256:")),
     ?assertEqual({0, Out}, cmd(Config, ["init", "--node", "n1@h" | G])),
     ?assertEqual({0, Out}, cmd(Config, ["show", "--self", "--node", "n1@h" | G])),
@@ -74,8 +74,9 @@ add_check_remove(Config) ->
     {0, _} = cmd(Config, ["init", "--node", "a@h" | GA]),
     {0, _} = cmd(Config, ["init", "--node", "b@h" | GB]),
     {0, OutA} = cmd(Config, ["init", "--node", "a@h" | GA]),
-    [LineA, <<"# fingerprint ", FpA/binary>>] = binary:split(string:trim(OutA), <<"\n">>),
-    [Name, Key] = binary:split(LineA, <<" ">>),
+    [LineA, <<"# fingerprint ", FpA/binary>>] =
+        binary:split(string:trim(OutA), <<"\n">>, [global]),
+    [<<"noisegate-", _Curve/binary>>, Key, Name] = binary:split(LineA, <<" ">>, [global]),
     NameS = binary_to_list(Name), KeyS = binary_to_list(Key), FpS = binary_to_list(FpA),
     {4, <<>>} = cmd(Config, ["add", NameS, KeyS, "--fingerprint", "SHA256:AAAA" | GB]),
     {0, AddOut} = cmd(Config, ["add", NameS, KeyS, "--fingerprint", FpS | GB]),
@@ -101,7 +102,8 @@ add_from_stdin(Config) ->
     {0, OutA} = cmd(Config, ["init", "--node", "sa@h" | GA]),
     {0, AddOut} = cmd(Config, ["add", "-" | GB], OutA),
     ?assert(has(AddOut, "added")),
-    [_, <<"# fingerprint ", Fp/binary>>] = binary:split(string:trim(OutA), <<"\n">>),
+    [_, <<"# fingerprint ", Fp/binary>>] =
+        binary:split(string:trim(OutA), <<"\n">>, [global]),
     {0, <<"ok\n">>} = cmd(Config, ["check", "sa@h", binary_to_list(Fp) | GB]),
     {2, <<>>} = cmd(Config, ["add", "-" | GB], <<"a@h AAAA\nb@h AAAA">>).
 
@@ -115,5 +117,7 @@ exit_codes(Config) ->
 no_secret_in_output(Config) ->
     G = dirs(Config, "sec"),
     {0, Out} = cmd(Config, ["init", "--node", "sec@h" | G]),
-    {ok, Secret} = file:read_file(filename:join(lists:nth(2, G), "id_x25519")),
-    ?assertEqual(nomatch, binary:match(Out, string:trim(Secret))).
+    {ok, Content} = file:read_file(filename:join(lists:nth(2, G), "id_noise")),
+    [Line, _] = binary:split(Content, <<"\n">>, [global]),
+    [<<"noisegate-secret">>, _Token, B64] = binary:split(Line, <<" ">>, [global, trim_all]),
+    ?assertEqual(nomatch, binary:match(Out, B64)).

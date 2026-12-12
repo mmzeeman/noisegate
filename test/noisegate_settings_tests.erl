@@ -5,7 +5,7 @@
 defaults_test() ->
     without_env("NOISEGATE_OPTFILE", fun() ->
         {ok, Settings} = noisegate_settings:parse(),
-        ?assertEqual(aesgcm_sha512, maps:get(suite, Settings)),
+        ?assertEqual(aesgcm_sha512_448, maps:get(suite, Settings)),
         ?assertEqual([aesgcm_sha512], maps:get(accept_suites, Settings)),
         ?assertEqual(5000, maps:get(handshake_timeout_ms,
                                     maps:get(hs_opts, Settings))),
@@ -19,9 +19,10 @@ defaults_test() ->
     end).
 
 invalid_suite_names_allowed_values_test() ->
+    Allowed = lists:flatten(lists:join(" | ",
+                            [atom_to_list(S) || S <- noisegate_protocol:known_suites()])),
     with_file("{suite, foo}.\n", fun(Path) ->
-        ?assertMatch({error, {invalid_setting, suite, foo,
-                              "chachapoly_blake2b | aesgcm_sha512 | aesgcm_sha256 | aesgcm_blake2b"}},
+        ?assertMatch({error, {invalid_setting, suite, foo, Allowed}},
                      noisegate_settings:parse(#{optfile => Path}))
     end).
 
@@ -71,7 +72,7 @@ optfile_selection_test_() ->
       fun() ->
           with_env("NOISEGATE_OPTFILE", "", fun() ->
               {ok, Settings} = noisegate_settings:parse(),
-              ?assertEqual(aesgcm_sha512, maps:get(suite, Settings))
+              ?assertEqual(aesgcm_sha512_448, maps:get(suite, Settings))
           end)
       end}].
 
@@ -82,14 +83,14 @@ key_options_test_() ->
                     "{key_file, \"custom_x25519\"}.\n"
                     "{generate, false}.\n"
                     "{authorized_dirs, [\"/a\", \"/b\"]}.\n"
-                    "{authorized_keys, [{\"a@h\", \"QUJD\"}]}.\n",
+                    "{authorized_keys, [{\"25519\", \"QUJD\", \"a@h\"}]}.\n",
                     fun(Path) ->
               {ok, Settings} = noisegate_settings:parse(#{optfile => Path}),
               ?assertEqual(#{dir => "/keys",
                              key_file => "custom_x25519",
                              generate => false,
                              authorized_dirs => ["/a", "/b"],
-                             authorized_keys => [{"a@h", "QUJD"}]},
+                             authorized_keys => [{"25519", "QUJD", "a@h"}]},
                            maps:get(key_options, Settings))
           end)
       end},

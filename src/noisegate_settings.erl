@@ -66,27 +66,22 @@ carrier_values(File) ->
               {max_pending,
                file_value("max_pending", File, "64"),
                64, "a positive integer"}],
-    case parse_positive_values(Values, #{}) of
-        {ok, Parsed} ->
-            case parse_suite(file_value("suite", File, "aesgcm_sha512")) of
-                {ok, Suite} ->
-                    case parse_suites(file_value("accept_suites", File,
-                                                 "aesgcm_sha512")) of
-                        {ok, AcceptSuites} ->
-                            KeyOptions = key_option_settings(File),
-                            HsOpts = Parsed#{suite => Suite,
-                                             accept_suites => AcceptSuites},
-                            {ok, #{suite => Suite,
-                                   accept_suites => AcceptSuites,
-                                   hs_opts => HsOpts,
-                                   key_options => KeyOptions,
-                                   max_pending => maps:get(max_pending, Parsed),
-                                   send_timeout_ms =>
-                                       maps:get(send_timeout_ms, Parsed)}};
-                        {error, _} = Error -> Error
-                    end;
-                {error, _} = Error -> Error
-            end;
+    maybe
+        {ok, Parsed} ?= parse_positive_values(Values, #{}),
+        {ok, Suite} ?= parse_suite(file_value("suite", File, "aesgcm_sha512_448")),
+        {ok, AcceptSuites} ?= parse_suites(file_value("accept_suites", File,
+                                                      "aesgcm_sha512")),
+        KeyOptions = key_option_settings(File),
+        HsOpts = Parsed#{suite => Suite,
+                         accept_suites => AcceptSuites},
+        {ok, #{suite => Suite,
+               accept_suites => AcceptSuites,
+               hs_opts => HsOpts,
+               key_options => KeyOptions,
+               max_pending => maps:get(max_pending, Parsed),
+               send_timeout_ms =>
+                   maps:get(send_timeout_ms, Parsed)}}
+    else
         {error, _} = Error -> Error
     end.
 
@@ -180,12 +175,11 @@ parse_suite(Value) ->
         {ok, _} = Ok ->
             Ok;
         error ->
-            {error, {invalid_setting, suite, Value,
-                     "chachapoly_blake2b | aesgcm_sha512 | aesgcm_sha256 | aesgcm_blake2b"}}
+            {error, {invalid_setting, suite, Value, allowed_suites()}}
     end.
 
 parse_suites(Value) when is_list(Value), Value =/= [], is_atom(hd(Value)) ->
-    case lists:all(fun(S) -> suite_atom(S) =/= error end, Value) of
+    case lists:all(fun(Combo) -> combo_atom(Combo) =/= error end, Value) of
         true ->
             {ok, Value};
         false ->
@@ -195,9 +189,9 @@ parse_suites(Value) when is_list(Value); is_binary(Value) ->
     Names = [string:trim(Name) || Name <- string:split(to_list(Value), ",", all)],
     case Names =/= [] andalso lists:all(fun(Name) -> Name =/= "" end, Names) of
         true ->
-            case [Suite || Name <- Names, {ok, Suite} <- [suite_atom(Name)]] of
-                Suites when length(Suites) =:= length(Names) ->
-                    {ok, Suites};
+            case [Combo || Name <- Names, {ok, Combo} <- [combo_atom(Name)]] of
+                Combos when length(Combos) =:= length(Names) ->
+                    {ok, Combos};
                 _ ->
                     invalid_suites(Value)
             end;
@@ -206,24 +200,48 @@ parse_suites(Value) when is_list(Value); is_binary(Value) ->
 parse_suites(Value) ->
     invalid_suites(Value).
 
-suite_atom(chachapoly_blake2b) -> {ok, chachapoly_blake2b};
-suite_atom(aesgcm_sha512) -> {ok, aesgcm_sha512};
-suite_atom(aesgcm_sha256) -> {ok, aesgcm_sha256};
-suite_atom(aesgcm_blake2b) -> {ok, aesgcm_blake2b};
-suite_atom("chachapoly_blake2b") -> {ok, chachapoly_blake2b};
-suite_atom("aesgcm_sha512") -> {ok, aesgcm_sha512};
-suite_atom("aesgcm_sha256") -> {ok, aesgcm_sha256};
-suite_atom("aesgcm_blake2b") -> {ok, aesgcm_blake2b};
-suite_atom(<<"chachapoly_blake2b">>) -> {ok, chachapoly_blake2b};
-suite_atom(<<"aesgcm_sha512">>) -> {ok, aesgcm_sha512};
-suite_atom(<<"aesgcm_sha256">>) -> {ok, aesgcm_sha256};
-suite_atom(<<"aesgcm_blake2b">>) -> {ok, aesgcm_blake2b};
-suite_atom(_) -> error.
+%% Accepts a suite atom or its name as a string or binary. The names are
+%% looked up without creating atoms.
+suite_atom(Suite) when is_atom(Suite) ->
+    case lists:member(Suite, noisegate_protocol:known_suites()) of
+        true -> {ok, Suite};
+        false -> error
+    end;
+suite_atom(Value) when is_list(Value); is_binary(Value) ->
+    Bin = unicode:characters_to_binary(Value),
+    case [Suite || Suite <- noisegate_protocol:known_suites(),
+                   atom_to_binary(Suite, utf8) =:= Bin] of
+        [Suite] -> {ok, Suite};
+        _ -> error
+    end;
+suite_atom(_) ->
+    error.
+
+%% The accept list holds cipher/hash combinations: the accept_suites setting
+%% is a list of the combination names, applied by the responder to the curve
+%% of its own key. Curve-suffixed suite names are not valid accept lists.
+combo_atom(Combo) when is_atom(Combo) ->
+    case lists:member(Combo, noisegate_protocol:known_combos()) of
+        true -> {ok, Combo};
+        false -> error
+    end;
+combo_atom(Value) when is_list(Value); is_binary(Value) ->
+    Bin = unicode:characters_to_binary(Value),
+    case [Combo || Combo <- noisegate_protocol:known_combos(),
+                   atom_to_binary(Combo, utf8) =:= Bin] of
+        [Combo] -> {ok, Combo};
+        _ -> error
+    end;
+combo_atom(_) ->
+    error.
+
+allowed_suites() ->
+    lists:flatten(lists:join(" | ", [atom_to_list(S) || S <- noisegate_protocol:known_suites()])).
 
 invalid_suites(Value) ->
     {error, {invalid_setting, accept_suites, Value,
-             "comma-separated suite names from chachapoly_blake2b, aesgcm_sha512, aesgcm_sha256, aesgcm_blake2b"}}.
-
+             "comma-separated cipher/hash combinations: " ++
+                 lists:join(", ", [atom_to_list(C) || C <- noisegate_protocol:known_combos()])}}.
 to_list(Value) when is_binary(Value) ->
     unicode:characters_to_list(Value);
 to_list(Value) when is_list(Value) ->
@@ -271,8 +289,8 @@ env_optfile() ->
 
 %% Reads a config file in the spirit of `-ssl_dist_optfile`: Erlang term
 %% syntax, one `{Key, Value}` tuple per setting, for example `{suite,
-%% aesgcm_blake2b}.` or `{authorized_keys, [{"a@h", "base64key"}]}.`. Values
-%% accept the native terms and their string forms.
+%% aesgcm_blake2b}.` or `{authorized_keys, [{"25519", "base64key", "a@h"}]}.`.
+%% Values accept the native terms and their string forms.
 %%
 %% The file is read through `erl_prim_loader:read_file/1`, like
 %% `-ssl_dist_optfile`, so it can live in an archive or be fetched by a
@@ -374,13 +392,10 @@ expand_env({env, Var, Default}) ->
         {error, _} = Error -> Error
     end;
 expand_env({file, Path}) ->
-    case expand_env(Path) of
-        {ok, Resolved} ->
+    case expand_env(Path) of {ok, Resolved} ->
             file_value(Resolved);
-        missing ->
-            {error, {file_error, Path}};
-        {error, _} = Error ->
-            Error
+        missing -> {error, {file_error, Path}};
+        {error, _} = Error -> Error
     end;
 expand_env(Value) when is_list(Value), Value =/= [], not is_integer(hd(Value)) ->
     expand_env_items(Value, []);

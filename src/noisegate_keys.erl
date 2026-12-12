@@ -36,9 +36,10 @@
     node_key_dir/2,
     authorized_dirs/2,
     load_or_generate/2,
+    check_authorized_curves/2,
     print_public/0,
     fingerprint/1,
-    authorized_line/2,
+    authorized_line/3,
     check_peer/3,
     add_peer/3,
     remove_peer/3,
@@ -47,11 +48,11 @@
     valid_node_name/1
 ]).
 
--export([public/1, secret/1, generated/1]).
+-export([public/1, secret/1, generated/1, curve/1]).
 
 -export_type([opts/0, node_name/0, key_info/0, peer_entry/0, skipped/0]).
 
--define(KEY_FILE, "id_x25519").
+-define(KEY_FILE, "id_noise").
 -define(AUTHORIZED_SUBDIR, "authorized.d").
 -define(STATIC_FILE, "(authorized_keys)").
 -define(MAX_PUB_FILE, 4096).
@@ -59,10 +60,14 @@
 -define(MAX_NAME, 255).
 
 -type node_name() :: atom() | binary() | string().
-%% An authorized key entry: `{Name, Key}` with a base64 (or raw 32-byte) key,
-%% or an authorized line "name base64key [comment]" as a string or binary.
-%% Comments belong in the config file as `%` lines, not in the tuples.
--type authorized_key() :: {node_name(), string() | binary()} |
+%% An authorized key entry: a `{Curve, Key, Name}` tuple with the curve as a
+%% token (`"25519"`, `"P384"`, ...) or as a curve atom (`dh25519`, ...), and a
+%% base64 (or raw) key -- or an entry line
+%% "noisegate-<curve> <base64key> <name> [comment]"
+%% as a string or binary. Comments belong in the config file as `%` lines,
+%% not in the tuples.
+-type authorized_key() :: {noisegate_curves:curve() | string() | binary(),
+                           string() | binary(), node_name()} |
                           string() | binary().
 -type opts() :: #{dir             => file:filename(),
                   key_file        => file:filename() | string() | binary() | atom(),
@@ -70,10 +75,13 @@
                   authorized_dirs => [file:filename()] | string(),
                   authorized_keys => [authorized_key()] | authorized_key(),
                   keygen          => fun(() -> {binary(), binary()}),
+                  suite           => noisegate_protocol:suite(),
+                  curve           => noisegate_curves:curve(),
                   node_name       => node_name(),
                   comment         => binary() | string()}.
 -type peer_entry() :: #{name        := binary(),
                         key         := binary(),
+                        curve       := noisegate_curves:curve(),
                         fingerprint := string(),
                         comment     := binary(),
                         file        := file:filename(),
@@ -85,6 +93,7 @@
 %% a key_info() cannot leak it.
 -opaque key_info() :: #{public      := binary(),
                         secret      := fun(() -> binary()),
+                        curve       := noisegate_curves:curve(),
                         fingerprint := binary(),
                         generated   := boolean()}.
 
@@ -143,7 +152,8 @@ split_dirs(Str) ->
     [D || D <- string:split(Str, ":", all), D =/= ""].
 
 %% The name of the identity key file inside the key directory: the `key_file`
-%% setting, defaulting to `id_x25519`. Only the base name is used, so the key
+%% setting, defaulting to `id_noise`. The file name carries no meaning: the
+%% curve is stored inside the file. Only the base name is used, so the key
 %% stays inside the key directory.
 -spec key_file_name(opts()) -> file:filename().
 key_file_name(Opts) ->
@@ -230,7 +240,11 @@ dirs_for(Opts) ->
 %%
 
 %% Loads the identity key of `NodeName`, generating and persisting it when
-%% missing (unless generation is disabled).
+%% missing (unless generation is disabled). The curve comes from the `curve`
+%% or `suite` setting (the suite's curve), defaulting to `448'
+%% (`noisegate_curves:default()', the curve of the default suite). A key file
+%% whose curve differs from that curve is rejected with an error naming both
+%% curves.
 %%
 %% Concurrent starters end up with the same key: the key file is published with
 %% `file:make_link/2`, and the loser of the race reads the winner's key.
@@ -249,28 +263,49 @@ load_or_generate(NodeName, Opts) ->
     end.
 
 load_or_generate_1(Name, Opts) ->
+    Curve = opts_curve(Opts),
     Dir = node_key_dir(Name, Opts),
     Path = filename:join(Dir, key_file_name(Opts)),
     case read_key(Path) of
-        {ok, Secret} ->
-            {ok, key_info(Secret, false)};
+        {ok, KeyCurve, Secret} ->
+            case KeyCurve =:= Curve of
+                true ->
+                    {ok, key_info(KeyCurve, Secret, false)};
+                false ->
+                    {error, {curve_mismatch, Path, KeyCurve, Curve}}
+            end;
         {error, _} = Error ->
             Error;
         missing ->
             case generate_enabled(Opts) of
                 true ->
-                    generate(Name, Dir, Path, Opts);
+                    generate(Name, Dir, Path, Curve, Opts);
                 false ->
                     {error, {no_key, Path}}
             end
     end.
 
-generate(Name, Dir, Path, Opts) ->
+%% The curve of this load: the `curve` setting, else the curve of the `suite`
+%% setting, else the default curve (the curve of the default suite).
+opts_curve(Opts) ->
+    case maps:find(curve, Opts) of
+        {ok, Curve} ->
+            Curve;
+        error ->
+            case maps:find(suite, Opts) of
+                {ok, Suite} ->
+                    noisegate_protocol:suite_curve(Suite);
+                error ->
+                    noisegate_curves:default()
+            end
+    end.
+
+generate(Name, Dir, Path, Curve, Opts) ->
     case mkdir_p(Dir, 8#700) of
         ok ->
-            case run_keygen(maps:get(keygen, Opts, fun default_keygen/0)) of
+            case run_keygen(maps:get(keygen, Opts, undefined), Curve) of
                 {ok, Secret} ->
-                    publish_key(Name, Dir, Path, Secret);
+                    publish_key(Name, Dir, Path, Curve, Secret);
                 {error, _} = Error ->
                     Error
             end;
@@ -278,21 +313,26 @@ generate(Name, Dir, Path, Opts) ->
             {error, {mkdir_failed, Reason, Dir}}
     end.
 
-publish_key(Name, Dir, Path, Secret) ->
-    case publish(Dir, Path, 8#600, [base64:encode(Secret), $\n]) of
+publish_key(Name, Dir, Path, Curve, Secret) ->
+    case publish(Dir, Path, 8#600, [key_file_content(Curve, Secret)]) of
         ok ->
-            Info = key_info(Secret, true),
+            Info = key_info(Curve, Secret, true),
             Pub = public(Info),
             Fp = fingerprint(Info),
+            PubPath = publish_own_pub(Name, Dir, Curve, Pub),
             logger:notice("noisegate_keys: generated new identity key ~ts~n"
-                          "Add this line to the authorized directory of other nodes:~n~ts"
+                          "Add this line to the authorized directory of other nodes,~n"
+                          "or copy ~ts:~n~ts"
                           "Fingerprint: ~ts",
-                          [Path, authorized_line(Name, Pub), Fp]),
+                          [Path, PubPath, authorized_line(Name, Pub, Curve), Fp]),
             {ok, Info};
         {error, eexist} ->
             case read_key(Path) of
-                {ok, Winner} ->
-                    {ok, key_info(Winner, false)};
+{ok, KeyCurve, Winner} ->
+    case KeyCurve =:= Curve of
+        true -> {ok, key_info(KeyCurve, Winner, false)};
+        false -> {error, {curve_mismatch, Path, KeyCurve, Curve}}
+    end;
                 missing ->
                     {error, {no_key, Path}};
                 {error, _} = Error ->
@@ -302,13 +342,91 @@ publish_key(Name, Dir, Path, Secret) ->
             {error, {write_failed, Reason, Path}}
     end.
 
-default_keygen() ->
-    crypto:generate_key(ecdh, x25519).
+%% Convenience copy of this node's own authorized line, written next to the
+%% identity key as `<Curve>_<Name>.pub' (mode 0644). It can be copied verbatim
+%% into an authorized directory, or its one-line content passed around as
+%% text. It is informational only: it is never read back, the identity key
+%% file stays the single source of truth, and a stale copy is replaced when
+%% the key is regenerated. A failure to write it is logged, never fatal.
+publish_own_pub(Name, Dir, Curve, Pub) ->
+    Path = filename:join(Dir, noisegate_curves:authorized_file_name(Curve, Name)),
+    Line = authorized_line(Name, Pub, Curve),
+    case publish(Dir, Path, 8#644, [Line]) of
+        ok ->
+            ok;
+        {error, eexist} ->
+            own_pub_exists(Path, Line, Dir);
+        {error, Reason} ->
+            logger:warning("noisegate_keys: could not write ~ts: ~p", [Path, Reason])
+    end,
+    Path.
 
-%% The reason of a crashing keygen is deliberately dropped: it may contain key material.
-run_keygen(Keygen) ->
+%% The path exists. Inspect it with `read_link_info' (lstat), which does not
+%% follow symlinks. A symlink is never followed and never written through:
+%% `file:delete' removes the link itself, leaving its target untouched, and a
+%% fresh regular file is published in its place. The same link-then-replace
+%% dance serves stale regular copies, so nothing is ever written through
+%% `Path' and a swap between the check and the write can only fail with
+%% eexist, never redirect a write outside the key directory.
+own_pub_exists(Path, Line, Dir) ->
+    case file:read_link_info(Path) of
+        {ok, #file_info{type = regular}} ->
+            case file:read_file(Path) of
+                {ok, Line} ->
+                    ok;
+                _ ->
+                    relink_own_pub(Path, Line, Dir)
+            end;
+        {ok, #file_info{type = symlink}} ->
+            logger:warning("noisegate_keys: ~ts is a symlink, replacing it "
+                           "with a regular file", [Path]),
+            relink_own_pub(Path, Line, Dir);
+        {ok, #file_info{type = Other}} ->
+            logger:warning("noisegate_keys: refusing to write ~ts: not a "
+                           "regular file but ~0p", [Path, Other]);
+        {error, Reason} ->
+            logger:warning("noisegate_keys: could not inspect ~ts: ~p", [Path, Reason])
+    end.
+
+relink_own_pub(Path, Line, Dir) ->
+    case file:delete(Path) of
+        ok ->
+            case publish(Dir, Path, 8#644, [Line]) of
+                ok ->
+                    ok;
+                {error, Reason} ->
+                    logger:warning("noisegate_keys: could not update ~ts: ~p", [Path, Reason])
+            end;
+        {error, Reason} ->
+            logger:warning("noisegate_keys: could not replace ~ts: ~p", [Path, Reason])
+    end.
+
+%% The identity key file: one line `noisegate-secret <curve> <base64secret>'.
+%% The `noisegate-secret' marker keeps this format apart from the authorized
+%% line format: the two can never be mistaken for each other. The file name
+%% carries no meaning: the curve is in the line.
+key_file_content(Curve, Secret) ->
+    [secret_line(Curve, Secret)].
+
+secret_line(Curve, Secret) ->
+    iolist_to_binary(["noisegate-secret ", noisegate_curves:token(Curve), " ",
+                      base64:encode(Secret), "\n"]).
+
+%% Key generation for a curve delegates to `herrie_keypair:new/1', which asks
+%% OTP `crypto' for the curve `herrie_crypto' maps it onto. A custom `keygen'
+%% fun (injected by tests and tools that must control the generated key) still
+%% returns a `{Public, Secret}' pair.
+run_keygen(undefined, Curve) ->
+    try herrie_keypair:new(Curve) of
+        KeyPair ->
+            {ok, herrie_keypair:seckey(KeyPair)}
+    catch
+        _:_ -> {error, keygen_failed}
+    end;
+run_keygen(Keygen, Curve) ->
+    DhLen = noisegate_curves:dhlen(Curve),
     try Keygen() of
-        {_Pub, <<_:32/binary>> = Secret} ->
+        {_Pub, Secret} when byte_size(Secret) =:= DhLen ->
             {ok, Secret};
         _ ->
             {error, bad_keygen}
@@ -316,10 +434,11 @@ run_keygen(Keygen) ->
         _:_ -> {error, keygen_failed}
     end.
 
-key_info(Secret, Generated) ->
-    {Pub, _} = crypto:generate_key(ecdh, x25519, Secret),
+key_info(Curve, Secret, Generated) ->
+    Pub = herrie_keypair:pubkey(herrie_keypair:new(Curve, Secret, undefined)),
     #{public => Pub,
       secret => fun() -> Secret end,
+      curve => Curve,
       fingerprint => fingerprint(Pub),
       generated => Generated}.
 
@@ -347,25 +466,100 @@ read_key(Path) ->
 read_key_content(Path) ->
     case file:read_file(Path) of
         {ok, Bin} ->
-            case decode_key(string:trim(Bin)) of
-                {ok, Secret} ->
-                    {ok, Secret};
-                error -> {error,
-                          {bad_key, Path}}
-            end;
+            decode_key_file(Bin, Path);
         {error, Reason} ->
             {error, {Reason, Path}}
     end.
 
+%% Reads the identity key file format: one line
+%% `noisegate-secret <curve> <base64secret>'. The marker keeps the private
+%% key format apart from the authorized line format: a private key line
+%% dropped into an authorized directory is refused, and an authorized line is
+%% not a valid identity key.
+decode_key_file(Bin, Path) ->
+    case [L || L <- binary:split(Bin, <<"\n">>, [global]), not blank(L)] of
+        [Line] ->
+            maybe
+                {ok, Token, B64} ?= identity_line(Line),
+                {ok, Curve} ?= identity_curve(Token, Path),
+                {ok, Secret} ?= identity_secret(B64, Curve, Path),
+                {ok, Curve, Secret}
+            else
+                {error, wrong_key_format} -> {error, {wrong_key_format, Path}};
+                {error, _} = Error -> Error
+            end;
+        _ ->
+            {error, {wrong_key_format, Path}}
+    end.
+
+identity_line(Line) ->
+    case fields(Line) of
+        [<<"noisegate-secret">>, Token, B64] ->
+            {ok, Token, B64};
+        _ ->
+            {error, wrong_key_format}
+    end.
+
+identity_curve(Token, Path) ->
+    case noisegate_curves:from_token(binary_to_list(Token)) of
+        {ok, Curve} ->
+            {ok, Curve};
+        error ->
+            {error, {unknown_curve, Path, Token}}
+    end.
+
+identity_secret(B64, Curve, Path) ->
+    DhLen = noisegate_curves:dhlen(Curve),
+    case decode_key(B64) of
+        {ok, Secret} when byte_size(Secret) =:= DhLen ->
+            {ok, Secret};
+        {ok, _} ->
+            {error, {bad_key_length, Path, Curve, DhLen}};
+        error ->
+            {error, {bad_key, Path}}
+    end.
+
 decode_key(B64) ->
     try base64:decode(B64) of
-        <<_:32/binary>> = Key ->
+        Key when byte_size(Key) > 0 ->
             {ok, Key};
         _ ->
             error
     catch
         _:_ -> error
     end.
+
+%% Startup check: every authorized key must be a key of the node's own curve.
+%% A valid key of another curve is an error naming the file and both curves;
+%% it is never silently skipped. Malformed files and unsafe directories keep
+%% their existing skip/refuse behavior and are reported here as errors too,
+%% since an unreadable authorized directory is a startup problem as well.
+-spec check_authorized_curves(noisegate_curves:curve(), opts()) -> ok | {error, term()}.
+check_authorized_curves(NodeCurve, Opts) ->
+    case foreign_entries(static_entries(Opts), NodeCurve) of
+        [] ->
+            check_dir_curves(dirs_for(Opts), NodeCurve);
+        [Entry | _] ->
+            {error, foreign_key_error(Entry, NodeCurve)}
+    end.
+
+check_dir_curves([], _NodeCurve) ->
+    ok;
+check_dir_curves([Dir | Rest], NodeCurve) ->
+    maybe
+        {ok, Entries, _Skips} ?= load_dir(Dir),
+        [] ?= foreign_entries(Entries, NodeCurve),
+        check_dir_curves(Rest, NodeCurve)
+    else
+        [Entry | _] -> {error, foreign_key_error(Entry, NodeCurve)};
+        {error, _} = Error -> Error
+    end.
+
+foreign_entries(Entries, NodeCurve) ->
+    [Entry || #{curve := Curve} = Entry <- Entries, Curve =/= NodeCurve].
+
+foreign_key_error(#{file := File, curve := Curve}, NodeCurve) ->
+    {foreign_authorized_key, File, Curve, NodeCurve}.
 
 %% CLI helper: prints the authorized line of this node to stdout and the
 %% fingerprint to stderr. Never generates a key. Halts with status 1 on error.
@@ -375,8 +569,9 @@ print_public() ->
     case load_or_generate(Name, #{generate => false}) of
         {ok, Info} ->
             Pub = public(Info),
+            Curve = curve(Info),
             Fp = fingerprint(Info),
-            io:put_chars(authorized_line(Name, Pub)),
+            io:put_chars([authorized_line(Name, Pub, Curve)]),
             io:format(standard_error, "~ts~n", [Fp]);
         {error, Reason} ->
             fail("cannot load key: ~p", [Reason])
@@ -402,23 +597,31 @@ fingerprint(PublicKey) when is_binary(PublicKey) ->
 %% key_info() accessors
 %%
 
-%% The public key (32 bytes).
+%% The public key (dhpklen bytes of the key's curve).
 -spec public(key_info()) -> binary().
 public(#{public := Public}) -> Public.
 
-%% The secret key (32 bytes). Never log or print the result.
+%% The secret key (dhlen bytes of the key's curve). Never log or print the result.
 -spec secret(key_info()) -> binary().
 secret(#{secret := Secret}) -> Secret().
+
+%% The curve of the key, as stored in the key file.
+-spec curve(key_info()) -> noisegate_curves:curve().
+curve(#{curve := Curve}) -> Curve.
 
 %% True when `load_or_generate/2` created this key.
 -spec generated(key_info()) -> boolean().
 generated(#{generated := Generated}) -> Generated.
 
-%% The line to put in an authorized directory file: `<name> <base64key>\\n`.
--spec authorized_line(node_name(), binary()) -> binary().
-authorized_line(NodeName, PublicKey) ->
+%% The line to put in an authorized directory file:
+%% The line to put in an authorized directory file, in the order used by ssh:
+%% `noisegate-<curve> <base64key> <name>\\n'. The file that holds it must be
+%% named `<Curve>_<Name>.pub' and must carry the same curve in the line.
+-spec authorized_line(node_name(), binary(), noisegate_curves:curve()) -> binary().
+authorized_line(NodeName, Key, Curve) ->
     {ok, Name} = name_to_binary(NodeName),
-    <<Name/binary, " ", (base64:encode(PublicKey))/binary, "\n">>.
+    iolist_to_binary(["noisegate-", noisegate_curves:token(Curve), " ",
+                      base64:encode(Key), " ", Name, "\n"]).
 
 %% Accepts a binary `name@host` of at most 255 bytes made of `[A-Za-z0-9_.-]`,
 %% without `..` and without a leading `.` in either part. Creates no atoms.
@@ -451,17 +654,21 @@ valid_chars(_) ->
 %% Authorization
 %%
 
-%% Checks a peer announced during a handshake. Touches no files when `Name` is
-%% not a valid node name. Reads the authorized directories and the static
-%% `authorized_keys` entries fresh on every call.
+%% Checks a peer announced during a handshake. Only entries whose curve
+%% matches `Opts`' `curve` setting (default: the curve of the default suite)
+%% are candidates; a key authorized for another curve never matches. Touches
+%% no files when `Name` is not a valid node name. Reads the authorized
+%% directories and the static `authorized_keys` entries fresh on every call.
 -spec check_peer(binary(), binary(), opts()) -> allowed | denied | unknown_name.
 check_peer(Name, PublicKey, Opts) ->
+    Curve = opts_curve(Opts),
     case valid_node_name(Name) of
         false ->
             unknown_name;
         true ->
             Entries = static_entries(Opts) ++ load_all(dirs_for(Opts)),
-            case [K || #{name := N, key := K} <- Entries, N =:= Name] of
+            case [K || #{name := N, key := K, curve := C} <- Entries,
+                       N =:= Name, C =:= Curve] of
                 [] ->
                     unknown_name;
                 Keys ->
@@ -472,18 +679,24 @@ check_peer(Name, PublicKey, Opts) ->
             end
     end.
 
-matches(<<_:32/binary>> = Pub, Keys) ->
-    %% hash_equals is evaluated for every key (no short-circuit on the left operand)
-    lists:foldl(fun(K, Acc) -> crypto:hash_equals(K, Pub) orelse Acc end, false, Keys);
-matches(_, _) ->
-    false.
+%% hash_equals is evaluated for every key of equal length (no short-circuit on
+%% the left operand); keys of another length never match.
+matches(Pub, Keys) ->
+    Size = byte_size(Pub),
+    lists:foldl(fun(K, Acc) ->
+                        (byte_size(K) =:= Size andalso crypto:hash_equals(K, Pub)) orelse Acc
+                end, false, Keys).
 
-%% Authorizes a peer by writing `<name>.<hex>.pub` into the first authorized
-%% directory. Idempotent for the same key. An optional single-line `comment` in
-%% `Opts` is appended to the line (`name key comment`).
+%% Authorizes a peer by writing `<Curve>_<Name>.pub` into the first authorized
+%% directory, where `<Curve>` is the `curve` setting of `Opts` (the prefix of
+%% the file name). The file carries the same curve in its header line.
+%% Idempotent for the same key. An optional single-line `comment` in `Opts` is
+%% appended to the line (`name key comment`).
 -spec add_peer(binary(), binary(), opts()) -> {ok, file:filename()} | {error, term()}.
 add_peer(Name, PublicKey, Opts) ->
-    case {valid_node_name(Name), is_binary(PublicKey) andalso byte_size(PublicKey) =:= 32} of
+    Curve = opts_curve(Opts),
+    case {valid_node_name(Name), is_binary(PublicKey)
+          andalso noisegate_curves:valid_pubkey(Curve, PublicKey)} of
         {false, _} ->
             {error, invalid_name};
         {_, false} ->
@@ -495,7 +708,7 @@ add_peer(Name, PublicKey, Opts) ->
                         [] ->
                             {error, no_authorized_dir};
                         [Dir | _] ->
-                            add_peer_in(Dir, Name, PublicKey, Comment)
+                            add_peer_in(Dir, Name, Curve, PublicKey, Comment)
                     end;
                 error ->
                     {error, invalid_comment}
@@ -519,24 +732,28 @@ comment_line(Opts) ->
             end
     end.
 
-add_peer_in(Dir, Name, Pub, Comment) ->
+add_peer_in(Dir, Name, Curve, Pub, Comment) ->
     case mkdir_p(Dir, 8#755) of
         ok ->
-            Prefix = binary:encode_hex(binary:part(crypto:hash(sha256, Pub), 0, 6), lowercase),
-            Final = filename:join(Dir, binary_to_list(<<Name/binary, ".", Prefix/binary, ".pub">>)),
-            Line = case Comment of
-                       <<>> -> authorized_line(Name, Pub);
-                       _ -> <<(string:trim(authorized_line(Name, Pub), trailing))/binary, " ",
-                              Comment/binary, "\n">>
-                   end,
+            Final = filename:join(Dir,
+                                  noisegate_curves:authorized_file_name(Curve, Name)),
+            Line = [case Comment of
+                        <<>> -> authorized_line(Name, Pub, Curve);
+                        _ -> <<(string:trim(authorized_line(Name, Pub, Curve), trailing))/binary,
+                               " ", Comment/binary, "\n">>
+                    end],
             case publish(Dir, Final, 8#644, Line) of
                 ok ->
                     {ok, Final};
                 {error, eexist} ->
+                    LineBin = iolist_to_binary(Line),
                     case file:read_file(Final) of
-                        {ok, Line} -> {ok, Final};
-                        {ok, _} -> {error, {conflict, Final}};
-                        {error, Reason} -> {error, {Reason, Final}}
+                        {ok, LineBin} ->
+                            {ok, Final};
+                        {ok, _} ->
+                            {error, {conflict, Final}};
+                        {error, Reason} ->
+                            {error, {Reason, Final}}
                     end;
                 {error, Reason} ->
                     {error, {write_failed, Reason, Final}}
@@ -628,21 +845,26 @@ static_entries_2(Items) ->
                              Item <- Items, Item =/= "", Item =/= <<>>]),
     lists:append([static_entry(Line) || Line <- Lines]).
 
-static_item({Name, Key}) ->
-    case {name_to_binary(Name), key_to_b64(Key)} of
-        {{ok, NameBin}, {ok, KeyBin}} ->
-            [<<NameBin/binary, " ", KeyBin/binary>>];
+%% `{Curve, Key, Name}` tuples authorize like .pub files: the curve is a token
+%% (`"25519"', `"P384"', ...) or a curve atom, and is stated in the tuple.
+static_item({Curve, Key, Name}) ->
+    case {tuple_curve(Curve), key_to_b64(Key), name_to_binary(Name)} of
+        {{ok, CurveAtom}, {ok, KeyBin}, {ok, NameBin}} ->
+            [<<"noisegate-", (token(CurveAtom))/binary, " ", KeyBin/binary,
+              " ", NameBin/binary>>];
         _ ->
             warn(?STATIC_FILE,
-                 io_lib:format("invalid authorized_keys entry: ~0tp", [{Name, Key}])),
+                 io_lib:format("invalid authorized_keys entry: ~0tp", [{Curve, Key, Name}])),
             []
     end;
+%% Text entries are entry lines `noisegate-<curve> <base64key> <name>
+%% [comment]'; each line carries its own curve.
 static_item(Line) when is_binary(Line) ->
-    split_lines(Line);
-static_item(Line) when is_list(Line), Line =/= [], is_integer(hd(Line)) ->
+    static_text_lines(Line);
+static_item(Line) when is_list(Line), Line =/= [] ->
     case name_to_binary(Line) of
         {ok, Bin} ->
-            split_lines(Bin);
+            static_text_lines(Bin);
         error ->
             warn(?STATIC_FILE,
                  io_lib:format("invalid authorized_keys entry: ~0tp", [Line])),
@@ -653,13 +875,31 @@ static_item(Other) ->
          io_lib:format("invalid authorized_keys entry: ~0tp", [Other])),
     [].
 
-split_lines(Bin) ->
+tuple_curve(Curve) when is_atom(Curve) ->
+    case noisegate_curves:supported(Curve) of
+        true -> {ok, Curve};
+        false -> error
+    end;
+tuple_curve(Token) when is_binary(Token); is_list(Token) ->
+    maybe
+        {ok, Bin} ?= name_to_binary(Token),
+        noisegate_curves:from_token(binary_to_list(string:trim(Bin)))
+    else
+        error -> error
+    end;
+tuple_curve(_) ->
+    error.
+
+token(Curve) ->
+    list_to_binary(noisegate_curves:token(Curve)).
+
+static_text_lines(Bin) ->
     [Line || Line <- binary:split(Bin, <<"\n">>, [global]), not blank(Line)].
 
 static_entry(Line) ->
     case parse_entry(Line) of
-        {ok, Name, Key, Comment} ->
-            [#{name => Name, key => Key,
+        {ok, Curve, Key, Name, Comment} ->
+            [#{name => Name, key => Key, curve => Curve,
                fingerprint => binary_to_list(fingerprint(Key)),
                comment => Comment, file => ?STATIC_FILE, dir => ?STATIC_FILE,
                static => true}];
@@ -669,10 +909,13 @@ static_entry(Line) ->
             []
     end.
 
-%% The key of an authorized_keys tuple: base64 text of any of the accepted
-%% text encodings, or a raw 32-byte key.
-key_to_b64(Raw) when is_binary(Raw), byte_size(Raw) =:= 32 ->
-    {ok, base64:encode(Raw)};
+%% The key of an authorized_keys tuple: canonical base64 text, or a raw key of
+%% any supported curve.
+key_to_b64(Raw) when is_binary(Raw), byte_size(Raw) > 0 ->
+    case canonical_base64(Raw) of
+        {ok, _} -> {ok, Raw};
+        error -> {ok, base64:encode(Raw)}
+    end;
 key_to_b64(B64) when is_binary(B64); is_list(B64) ->
     case name_to_binary(B64) of
         {ok, Bin} -> {ok, Bin};
@@ -680,6 +923,17 @@ key_to_b64(B64) when is_binary(B64); is_list(B64) ->
     end;
 key_to_b64(_) ->
     error.
+
+canonical_base64(Bin) ->
+    try base64:decode(Bin) of
+        Decoded ->
+            case base64:encode(Decoded) =:= Bin of
+                true -> {ok, Decoded};
+                false -> error
+            end
+    catch
+        _:_ -> error
+    end.
 
 %%
 %% Loader
@@ -752,44 +1006,110 @@ load_pub(Dir, Path) ->
 read_pub(Dir, Path) ->
     case file:read_file(Path) of
         {ok, Bin} when byte_size(Bin) =< ?MAX_PUB_FILE ->
-            case parse_entry(Bin) of
-                {ok, Name, Key, Comment} ->
-                    [{entry, #{name => Name, key => Key, fingerprint => binary_to_list(fingerprint(Key)),
-                               comment => Comment, file => Path, dir => Dir}}];
-                {error, Why} ->
-                    [skip(Path, {malformed, Why}, io_lib:format("malformed entry: ~p", [Why]))]
-            end;
+            load_pub_content(Dir, Path, Bin);
         {ok, _} ->
             [skip(Path, too_large, "file too large, skipped")];
         {error, Reason} ->
             [skip(Path, {cannot_read, Reason}, io_lib:format("cannot read: ~p", [Reason]))]
     end.
 
+%% The curve appears in two places: as the `<Curve>_' prefix of the file name
+%% and in the entry line, which is authoritative. When they disagree the key
+%% is rejected with an error naming both curves; the file is never read under
+%% either curve alone.
+load_pub_content(Dir, Path, Bin) ->
+    case noisegate_curves:parse_authorized_file_name(filename:basename(Path)) of
+        {ok, PrefixCurve, _Name} ->
+            case parse_pub_file(Bin) of
+                {ok, LineCurve, Key, Name, Comment} when LineCurve =:= PrefixCurve ->
+                    [{entry, #{name => Name, key => Key, curve => LineCurve,
+                               fingerprint => binary_to_list(fingerprint(Key)),
+                               comment => Comment, file => Path, dir => Dir}}];
+                {ok, LineCurve, _K, _N, _C} ->
+                    [skip(Path, {curve_prefix_mismatch, PrefixCurve, LineCurve},
+                          io_lib:format("curve prefix ~ts does not match the curve in the "
+                                        "entry line ~ts, regenerate or rename the key",
+                                        [noisegate_curves:token(PrefixCurve),
+                                         noisegate_curves:token(LineCurve)]))];
+                {error, wrong_key_format} ->
+                    [skip(Path, {wrong_key_format, PrefixCurve},
+                          "wrong key file format without a curve in the entry line, "
+                          "regenerate or rename the key")];
+                {error, Why} ->
+                    [skip(Path, {malformed, Why}, io_lib:format("malformed entry: ~p", [Why]))]
+            end;
+        {error, missing_prefix} ->
+            [skip(Path, missing_curve_prefix,
+                  "missing curve prefix in the file name, regenerate or rename the key")];
+        {error, unknown_curve} ->
+            [skip(Path, unknown_curve_prefix,
+                  "unknown curve prefix in the file name, regenerate or rename the key")]
+    end.
+
 skip(Path, Reason, Msg) ->
     warn(Path, Msg),
     {skip, #{file => Path, reason => Reason}}.
 
-parse_entry(Bin) ->
+%% Parses a key file: one entry line
+%% `noisegate-<curve> <base64key> <name> [comment]'.
+parse_pub_file(Bin) ->
     Lines = [L || L <- binary:split(Bin, <<"\n">>, [global]), not blank(L)],
     case Lines of
         [Line] ->
-            case binary:split(Line, [<<" ">>, <<"\t">>, <<"\r">>], [global, trim_all]) of
-                [Name, B64 | Comment] ->
-                    case valid_node_name(Name) of
-                        false ->
-                            {error, invalid_name};
-                        true ->
-                            case decode_key(B64) of
-                                {ok, Key} -> {ok, Name, Key, iolist_to_binary(lists:join(<<" ">>, Comment))};
-                                error -> {error, invalid_key}
-                            end
-                    end;
+            case fields(Line) of
+                [_, _, _ | _] = Fields ->
+                    parse_entry_fields(Fields);
                 _ ->
-                    {error, missing_fields}
+                    {error, wrong_key_format}
             end;
+        [] ->
+            {error, wrong_key_format};
         _ ->
             {error, not_one_line}
     end.
+
+parse_entry(Line) ->
+    parse_entry_fields(fields(Line)).
+
+parse_entry_fields([<<"noisegate-", Token/binary>>, B64, Name | Comment]) ->
+    maybe
+        {ok, Curve} ?= entry_curve(Token, Name),
+        {ok, Key} ?= entry_key(Curve, B64),
+        {ok, Curve, Key, Name, iolist_to_binary(lists:join(<<" ">>, Comment))}
+    else
+        {error, _} = Error -> Error
+    end;
+parse_entry_fields(_) ->
+    {error, wrong_key_format}.
+
+entry_curve(Token, Name) ->
+    case noisegate_curves:from_token(binary_to_list(Token)) of
+        {ok, Curve} ->
+            case valid_node_name(Name) of
+                true ->
+                    {ok, Curve};
+                false ->
+                    {error, invalid_name}
+            end;
+        error ->
+            {error, {unknown_curve, Token}}
+    end.
+
+entry_key(Curve, B64) ->
+    case decode_key(B64) of
+        {ok, Key} ->
+            case noisegate_curves:valid_pubkey(Curve, Key) of
+                true ->
+                    {ok, Key};
+                false ->
+                    {error, invalid_key}
+            end;
+        error ->
+            {error, invalid_key}
+    end.
+
+fields(Line) ->
+    binary:split(Line, [<<" ">>, <<"\t">>, <<"\r">>], [global, trim_all]).
 
 blank(Line) ->
     re:run(Line, <<"^[ \t\r]*$">>, [{capture, none}]) =:= match.

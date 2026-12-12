@@ -156,18 +156,28 @@ load_node(NodeName, State) ->
             Error
     end.
 
-load_node_key(NodeName, KeyOptions, State) ->
-    case noisegate_keys:load_or_generate(NodeName, KeyOptions) of
-        {ok, KeyInfo} ->
-            Fingerprint = noisegate_keys:fingerprint(KeyInfo),
-            true = ets:insert(?TABLE, [{node_name, NodeName},
-                                       {own_name, NodeName},
-                                       {fingerprint, Fingerprint}]),
-            {ok, Suite} = table_value(suite),
-            {ok, AcceptSuites} = table_value(accept_suites),
-            logger:notice("noisegate_dist: suite=~p accept_suites=~p fingerprint=~ts",
-                          [Suite, AcceptSuites, Fingerprint]),
-            {ok, State#state{key_info = KeyInfo}};
+load_node_key(NodeName, KeyOptions0, State) ->
+    {ok, Suite} = table_value(suite),
+    KeyOptions = KeyOptions0#{suite => Suite},
+    maybe
+        {ok, KeyInfo} ?= noisegate_keys:load_or_generate(NodeName, KeyOptions),
+        NodeCurve = noisegate_keys:curve(KeyInfo),
+        ok ?= noisegate_keys:check_authorized_curves(NodeCurve, KeyOptions),
+        Fingerprint = noisegate_keys:fingerprint(KeyInfo),
+        true = ets:insert(?TABLE, [{node_name, NodeName},
+                                   {own_name, NodeName},
+                                   {fingerprint, Fingerprint}]),
+        {ok, AcceptSuites} = table_value(accept_suites),
+        logger:notice("noisegate_dist: suite=~p accept_suites=~p curve=~p fingerprint=~ts",
+                      [Suite, AcceptSuites, NodeCurve, Fingerprint]),
+        {ok, State#state{key_info = KeyInfo}}
+    else
+        {error, {curve_mismatch, Path, KeyCurve, SuiteCurve}} = Error ->
+            logger:error("noisegate_dist: the configured suite ~tp needs a ~ts key, "
+                         "but ~ts is a ~ts key",
+                         [Suite, noisegate_curves:token(SuiteCurve), Path,
+                          noisegate_curves:token(KeyCurve)]),
+            Error;
         {error, _} = Error ->
             Error
     end.

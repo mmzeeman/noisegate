@@ -40,12 +40,13 @@
 
 -export([initiate/4, respond/4]).
 
--type suite() :: chachapoly_blake2b | aesgcm_sha512 | aesgcm_sha256 | aesgcm_blake2b.
+-type suite() :: noisegate_protocol:suite().
 -type result() :: #{send := herrie_cipher_state:state(),
                     recv := herrie_cipher_state:state(),
                     remote_name := binary(),
                     remote_key := binary(),
-                    suite := suite()}.
+                    suite := suite(),
+                    curve := noisegate_curves:curve()}.
 -type opts() :: map().
 
 -spec initiate(gen_tcp:socket(), binary(), noisegate_keys:key_info(), opts()) ->
@@ -96,7 +97,7 @@ initiate_handshake(Socket, TargetName, Keys, Opts, Deadline) ->
         false ->
             {error, bad_name};
         true ->
-            Suite = maps:get(suite, Opts, aesgcm_sha512),
+            Suite = maps:get(suite, Opts, aesgcm_sha512_448),
             case supported_suite(Suite) of
                 false ->
                     {error, bad_suite};
@@ -104,10 +105,12 @@ initiate_handshake(Socket, TargetName, Keys, Opts, Deadline) ->
                     SuiteId = noisegate_protocol:suite_id(Suite),
                     Header = noisegate_protocol:hello_header(SuiteId),
                     Prologue = noisegate_protocol:prologue(Header, TargetName),
+                    Msg1Length = noisegate_protocol:msg1_length(Suite),
                     case handshake_state(Suite, Prologue, Keys, initiator) of
                         {ok, State0} ->
                             case herrie:step_handshake(State0, {send, <<>>}) of
-                                {ok, send, Msg1, State1} when byte_size(Msg1) =:= 32 ->
+                                {ok, send, Msg1, State1} when
+                                        byte_size(Msg1) =:= Msg1Length ->
                                     Hello = noisegate_protocol:hello(SuiteId, Msg1),
                                     case binary:part(Hello, 0, 8) =:= Header of
                                         true ->
@@ -136,7 +139,7 @@ initiate_handshake(Socket, TargetName, Keys, Opts, Deadline) ->
 initiate_reply(Socket, TargetName, OwnName, Suite, State1, Opts, Deadline) ->
     case read_exact(Socket, 8, Deadline) of
         {ok, ReplyHeader} ->
-            case noisegate_protocol:parse_reply_header(ReplyHeader) of
+            case noisegate_protocol:parse_reply_header(ReplyHeader, Suite) of
                 {ok, Msg2Len} ->
                     case read_exact(Socket, Msg2Len, Deadline) of
                         {ok, Msg2} ->
@@ -157,7 +160,9 @@ initiate_reply(Socket, TargetName, OwnName, Suite, State1, Opts, Deadline) ->
             Error
     end.
 
-check_responder(Socket, TargetName, OwnName, Suite, State2, Payload, Opts) ->
+check_responder(Socket, TargetName, OwnName, Suite, State2, Payload, Opts0) ->
+    Curve = noisegate_protocol:suite_curve(Suite),
+    Opts = Opts0#{curve => Curve},
     case noisegate_protocol:decode_name(Payload) of
         {ok, TargetName} ->
             RemoteKey = remote_public_key(State2),
@@ -165,12 +170,12 @@ check_responder(Socket, TargetName, OwnName, Suite, State2, Payload, Opts) ->
                 allowed ->
                     send_msg3(Socket, OwnName, Suite, TargetName, RemoteKey, State2);
                 Reason ->
-                    log_peer_rejection(TargetName, RemoteKey, Reason),
+                    log_peer_rejection(TargetName, RemoteKey, Curve, Reason),
                     {error, {unauthorized_peer, Reason}}
             end;
         {ok, OtherName} ->
             RemoteKey = remote_public_key(State2),
-            log_peer_rejection(OtherName, RemoteKey, name_mismatch),
+            log_peer_rejection(OtherName, RemoteKey, Curve, name_mismatch),
             {error, target_name_mismatch};
         {error, Reason} ->
             {error, Reason}
@@ -198,20 +203,21 @@ respond_handshake(Socket, OwnName, Keys, Opts, Deadline) ->
         false ->
             {error, bad_name};
         true ->
-            case accepted_suite_ids(Opts) of
-                {ok, AcceptedIds} ->
-                    respond_header(Socket, OwnName, Keys, Opts, AcceptedIds, Deadline);
+            case accepted_combos(Opts) of
+                {ok, Combos} ->
+                    respond_header(Socket, OwnName, Keys, Opts, Combos, Deadline);
                 {error, _} = Error ->
                     Error
             end
     end.
 
-respond_header(Socket, OwnName, Keys, Opts, AcceptedIds, Deadline) ->
+respond_header(Socket, OwnName, Keys, Opts, Combos, Deadline) ->
     case read_exact(Socket, 8, Deadline) of
         {ok, HelloHeader} ->
-            case noisegate_protocol:parse_hello_header(HelloHeader, AcceptedIds) of
-                {ok, Suite, 32} ->
-                    respond_msg1(Socket, HelloHeader, OwnName, Suite, Keys, Opts, Deadline);
+            case noisegate_protocol:parse_hello_header(HelloHeader) of
+                {ok, Suite, _Msg1Len} ->
+                    accept_offer(Socket, HelloHeader, OwnName, Suite, Keys,
+                                 Opts, Combos, Deadline);
                 {reject, Status} ->
                     StatusReason = case Status of
                                        1 -> unsupported_version;
@@ -231,8 +237,50 @@ respond_header(Socket, OwnName, Keys, Opts, AcceptedIds, Deadline) ->
             Error
     end.
 
+%% The suite offer in the hello header decides acceptance before any key
+%% material work: an offer of another curve than the node's own key curve is
+%% refused regardless of the accept list; an offer of the node curve is
+%% accepted only when its cipher/hash combination is on the accept list.
+accept_offer(Socket, HelloHeader, OwnName, Suite, Keys, Opts, Combos, Deadline) ->
+    NodeCurve = noisegate_keys:curve(Keys),
+    OfferedCurve = noisegate_protocol:suite_curve(Suite),
+    case OfferedCurve =:= NodeCurve of
+        false ->
+            refuse_offer(Socket, Suite, Deadline,
+                         {wrong_curve, Suite, OfferedCurve, NodeCurve});
+        true ->
+            Combo = noisegate_protocol:suite_combo(Suite),
+            case lists:member(Combo, Combos) of
+                true ->
+                    respond_msg1(Socket, HelloHeader, OwnName, Suite, Keys,
+                                 Opts, Deadline);
+                false ->
+                    refuse_offer(Socket, Suite, Deadline,
+                                 {cipher_hash_not_accepted, Suite})
+            end
+    end.
+
+%% A refused offer never reaches the handshake: the offered message 1 is read
+%% and discarded (no DH, no decryption), then the connection is closed without
+%% sending handshake data. The initiator observes the closed connection.
+refuse_offer(Socket, Suite, Deadline, Refusal) ->
+    log_refusal(Refusal),
+    _ = read_exact(Socket, noisegate_protocol:msg1_length(Suite), Deadline),
+    {error, Refusal}.
+
+log_refusal({wrong_curve, Suite, OfferedCurve, NodeCurve}) ->
+    logger:warning("noisegate_hs: refused suite ~ts: offered curve ~ts, "
+                   "node curve ~ts (wrong_curve)",
+                   [noisegate_protocol:noise_name(Suite),
+                    noisegate_curves:token(OfferedCurve),
+                    noisegate_curves:token(NodeCurve)]);
+log_refusal({cipher_hash_not_accepted, Suite}) ->
+    logger:warning("noisegate_hs: refused suite ~ts: cipher/hash combination "
+                   "not accepted (cipher_hash_not_accepted)",
+                   [noisegate_protocol:noise_name(Suite)]).
+
 respond_msg1(Socket, HelloHeader, OwnName, Suite, Keys, Opts, Deadline) ->
-    case read_exact(Socket, 32, Deadline) of
+    case read_exact(Socket, noisegate_protocol:msg1_length(Suite), Deadline) of
         {ok, Msg1} ->
             Prologue = noisegate_protocol:prologue(HelloHeader, OwnName),
             case handshake_state(Suite, Prologue, Keys, responder) of
@@ -269,7 +317,7 @@ send_msg2(Socket, OwnName, Suite, State1, Opts, Deadline) ->
 receive_msg3(Socket, Suite, State2, Opts, Deadline) ->
     case read_exact(Socket, 2, Deadline) of
         {ok, Prefix} ->
-            case noisegate_protocol:parse_msg3_prefix(Prefix) of
+            case noisegate_protocol:parse_msg3_prefix(Prefix, Suite) of
                 {ok, Msg3Len} ->
                     case read_exact(Socket, Msg3Len, Deadline) of
                         {ok, Msg3} ->
@@ -284,7 +332,9 @@ receive_msg3(Socket, Suite, State2, Opts, Deadline) ->
             Error
     end.
 
-process_msg3(Msg3, Suite, State2, Opts) ->
+process_msg3(Msg3, Suite, State2, Opts0) ->
+    Curve = noisegate_protocol:suite_curve(Suite),
+    Opts = Opts0#{curve => Curve},
     case herrie:step_handshake(State2, {rcvd, Msg3}) of
         {ok, rcvd, Payload, State3} ->
             case noisegate_protocol:decode_name(Payload) of
@@ -297,7 +347,7 @@ process_msg3(Msg3, Suite, State2, Opts) ->
                                     {ok, result(Split, RemoteName, RemoteKey, Suite)}
                             end;
                         Reason ->
-                            log_peer_rejection(RemoteName, RemoteKey, Reason),
+                            log_peer_rejection(RemoteName, RemoteKey, Curve, Reason),
                             {error, {unauthorized_peer, Reason}}
                     end;
                 {error, Reason} ->
@@ -308,15 +358,20 @@ process_msg3(Msg3, Suite, State2, Opts) ->
     end.
 
 handshake_state(Suite, Prologue, Keys, Role) ->
-    try {noisegate_keys:public(Keys), noisegate_keys:secret(Keys)} of
-        {<<_:32/binary>> = Public, <<_:32/binary>> = Secret} ->
-            KeyPair = herrie_keypair:new(dh25519, Secret, Public),
+    Curve = noisegate_protocol:suite_curve(Suite),
+    DhLen = noisegate_curves:dhlen(Curve),
+    DhPkLen = noisegate_curves:dhpklen(Curve),
+    try {noisegate_keys:curve(Keys), noisegate_keys:public(Keys), noisegate_keys:secret(Keys)} of
+        {KeyCurve, Public, Secret} when KeyCurve =:= Curve,
+                                        byte_size(Public) =:= DhPkLen,
+                                        byte_size(Secret) =:= DhLen ->
+            KeyPair = herrie_keypair:new(Curve, Secret, Public),
             herrie:handshake([{noise, noisegate_protocol:noise_name(Suite)},
                               {prologue, Prologue},
                               {s, KeyPair}],
                              Role);
-        _ ->
-            {error, bad_keys}
+        {KeyCurve, _, _} ->
+            {error, {curve_mismatch, KeyCurve, Curve}}
     catch
         _:_ -> {error, bad_keys}
     end.
@@ -329,13 +384,17 @@ result(#{tx := Send, rx := Recv}, RemoteName, RemoteKey, Suite) ->
       recv => Recv,
       remote_name => RemoteName,
       remote_key => RemoteKey,
-      suite => Suite}.
+      suite => Suite,
+      curve => noisegate_protocol:suite_curve(Suite)}.
 
-accepted_suite_ids(Opts) ->
-    Suites = maps:get(accept_suites, Opts, [aesgcm_sha512]),
-    case is_list(Suites) andalso
-         lists:all(fun supported_suite/1, Suites) of
-        true -> {ok, [noisegate_protocol:suite_id(Suite) || Suite <- Suites]};
+%% The accept list holds cipher/hash combinations (no curves): an offer of
+%% the node curve is accepted when its combination is listed here.
+accepted_combos(Opts) ->
+    Combos = maps:get(accept_suites, Opts, [aesgcm_sha512]),
+    Known = noisegate_protocol:known_combos(),
+    case is_list(Combos) andalso Combos =/= [] andalso
+         lists:all(fun(Combo) -> lists:member(Combo, Known) end, Combos) of
+        true -> {ok, Combos};
         false -> {error, bad_options}
     end.
 
@@ -372,8 +431,8 @@ finish(Socket, {error, _} = Error) ->
     gen_tcp:close(Socket),
     Error.
 
-log_peer_rejection(Name, PublicKey, Reason) ->
-    Line = noisegate_keys:authorized_line(Name, PublicKey),
+log_peer_rejection(Name, PublicKey, Curve, Reason) ->
+    Line = noisegate_keys:authorized_line(Name, PublicKey, Curve),
     Fingerprint = noisegate_keys:fingerprint(PublicKey),
     logger:warning("noisegate_hs: peer authorization failed (~p). Add to the authorized directory: ~tsFingerprint: ~ts",
                    [Reason, Line, Fingerprint]).
