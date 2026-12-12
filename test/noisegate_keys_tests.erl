@@ -250,7 +250,7 @@ identity_test_() ->
           Path = filename:join(maps:get(dir, O), "id_noise"),
           ?assertEqual({error, {curve_mismatch, Path, dh25519, dh448}},
                        noisegate_keys:load_or_generate(<<"a@h">>,
-                                                       maps:without([curve], O)#{suite => aesgcm_sha512_448}))
+                                                       (maps:without([curve], O))#{suite => aesgcm_sha512_448}))
       end) end},
      {"identity keys for every curve round-trip through their line",
       {timeout, 60, fun() -> with_dir(fun(B) ->
@@ -430,7 +430,7 @@ check_peer_test_() ->
           ?assertEqual(denied, noisegate_keys:check_peer(<<"a@h">>, KP521, OP384)),
           %% The suite decides the curve here; the pinned `curve' opt of O
           %% must not override it.
-          OP521 = maps:without([curve], O)#{suite => aesgcm_sha512_p521},
+          OP521 = (maps:without([curve], O))#{suite => aesgcm_sha512_p521},
           ?assertEqual(allowed, noisegate_keys:check_peer(<<"a@h">>, KP521, OP521)),
           ?assertEqual(denied, noisegate_keys:check_peer(<<"a@h">>, KP384, OP521))
       end) end},
