@@ -76,7 +76,7 @@ add_check_remove(Config) ->
     {0, OutA} = cmd(Config, ["init", "--node", "a@h" | GA]),
     [LineA, <<"# fingerprint ", FpA/binary>>] =
         binary:split(string:trim(OutA), <<"\n">>, [global]),
-    [Name, _Curve, Key] = binary:split(LineA, <<" ">>, [global]),
+    [<<"noisegate-", _Curve/binary>>, Key, Name] = binary:split(LineA, <<" ">>, [global]),
     NameS = binary_to_list(Name), KeyS = binary_to_list(Key), FpS = binary_to_list(FpA),
     {4, <<>>} = cmd(Config, ["add", NameS, KeyS, "--fingerprint", "SHA256:AAAA" | GB]),
     {0, AddOut} = cmd(Config, ["add", NameS, KeyS, "--fingerprint", FpS | GB]),
