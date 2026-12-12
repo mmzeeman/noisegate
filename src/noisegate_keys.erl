@@ -327,8 +327,11 @@ publish_key(Name, Dir, Path, Curve, Secret) ->
             {ok, Info};
         {error, eexist} ->
             case read_key(Path) of
-                {ok, KeyCurve, Winner} ->
-                    {ok, key_info(KeyCurve, Winner, false)};
+{ok, KeyCurve, Winner} ->
+    case KeyCurve =:= Curve of
+        true -> {ok, key_info(KeyCurve, Winner, false)};
+        false -> {error, {curve_mismatch, Path, KeyCurve, Curve}}
+    end;
                 missing ->
                     {error, {no_key, Path}};
                 {error, _} = Error ->
