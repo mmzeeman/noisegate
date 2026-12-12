@@ -106,11 +106,11 @@ the directory mode 700) plus a copy of this node's own authorized line as
 `<Curve>_<Name>.pub` (mode 644), and prints the authorized line and the
 fingerprint:
 
-    noisegate-25519 <base64 public key> alice@alice.example.com
+    noisegate-448 <base64 public key> alice@alice.example.com
     # fingerprint SHA256:...
 
-The identity key is a Curve25519 key by default; `--curve CURVE` generates
-keys for the other curves (`448`, `P384`, `P521`, `BP384`, `BP512`). Without
+The identity key is a Curve448 key by default; `--curve CURVE` generates
+keys for the other curves (`25519`, `P384`, `P521`, `BP384`, `BP512`). Without
 `--dir` the tool uses `$NOISEGATE_DIR`, then the user config directory.
 Repeat on bob, carol and dave with their own names and directories. Use
 `--no-generate` to create only the directories. To authorize a node on
@@ -294,7 +294,7 @@ until `listen/2` supplies the node name before loading the identity key.
 Transport policy options include `chunk_size`, `padding`, `compression`,
 `rekey_after`, `max_packet`, `accept_compression`, and
 `max_bytes_without_rekey`. Carrier options are `handshake_timeout_ms` (5000),
-`suite` (`aesgcm_sha512`), `accept_suites` (cipher/hash combinations,
+`suite` (`aesgcm_sha512_448`), `accept_suites` (cipher/hash combinations,
 default `aesgcm_sha512`), `max_pending` (64), and `send_timeout_ms` (30000).
 
 ## Configuration file
@@ -533,7 +533,7 @@ Usage: `noisegate_guests <command> [options]`. Global options:
     --authorized-dir DIR  authorized directory, repeatable; `add` writes to the first one
     --node NAME           this node's name (needed for the default directories)
     --curve CURVE         curve of the key: 25519, 448, P384, P521, BP384 or BP512
-                          (default: 25519); curves other than 25519 and 448 are
+                          (default: 448); curves other than 25519 and 448 are
                           herrie-specific, not standard Noise DH functions
     -q, --quiet           only print errors and the primary result value
     -h, --help
@@ -549,7 +549,7 @@ unless `--no-generate`. Idempotent; never loosens existing permissions. Prints
 the authorized line and the fingerprint (with `-q` only the line):
 
     $ noisegate_guests init --node a@host
-    noisegate-25519 VL6m3WhoKZLs0j95m230Xi/BBTHuBcr5/p93erEUuSI= a@host
+    noisegate-448 AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc= a@host
     # fingerprint SHA256:T9bHjMsbNZSPpp28o8nVzNhn4+E4W7yDoNB0aEs+c+E
 
 **add** authorizes a peer. The fingerprint is always printed (with `-q` only
@@ -559,14 +559,14 @@ written unless it matches (exit 4). Forms: `add NAME KEY [--comment TEXT]`,
 empty lines and lines starting with `#` are ignored, so the output of `init`
 and `show --self` can be piped in). The curve of the key comes from the curve
 field of the line (also accepted by `--line`), or from `--curve`, and defaults
-to `25519`; when both are given they must agree. The curve decides the
+to `448`; when both are given they must agree. The curve decides the
 `<Curve>_` prefix of the written file. Idempotent:
 
-    $ noisegate_guests add b@host 6kDBh5adCE7obYJC2vl2JgJHnZ/1sSv4oIiOwq/m1Ss= --fingerprint SHA256:QKBOFWektI8E8mxkbWlXXhmDEim5fUXRFLQZ+iF7Kv8
+    $ noisegate_guests add b@host AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc= --fingerprint SHA256:QKBOFWektI8E8mxkbWlXXhmDEim5fUXRFLQZ+iF7Kv8
     added
     name: b@host
     fingerprint: SHA256:QKBOFWektI8E8mxkbWlXXhmDEim5fUXRFLQZ+iF7Kv8
-    file: /home/me/.config/noisegate/a@host/authorized.d/25519_b@host.pub
+    file: /home/me/.config/noisegate/a@host/authorized.d/448_b@host.pub
 
 **remove** `NAME [--fingerprint FP | --all]` revokes a peer. With several
 entries for the name (the same name can be authorized on several curves) and
@@ -575,7 +575,7 @@ unknown name or fingerprint gives exit 1. Revocation applies to NEW handshakes;
 established connections stay up until they are closed or the node restarts.
 
     $ noisegate_guests remove b@host
-    removed b@host  SHA256:QKBOFWektI8E8mxkbWlXXhmDEim5fUXRFLQZ+iF7Kv8  /home/me/.config/noisegate/a@host/authorized.d/25519_b@host.pub
+    removed b@host  SHA256:QKBOFWektI8E8mxkbWlXXhmDEim5fUXRFLQZ+iF7Kv8  /home/me/.config/noisegate/a@host/authorized.d/448_b@host.pub
 
 **show** `NAME` prints name, fingerprint, key, comment, file and directory of
 each entry; `show --self --node NAME` prints this node's own line and
@@ -584,9 +584,9 @@ fingerprint and never creates a key (exit 1, run `init`, when there is none).
     $ noisegate_guests show b@host
     name: b@host
     fingerprint: SHA256:QKBOFWektI8E8mxkbWlXXhmDEim5fUXRFLQZ+iF7Kv8
-    key: 6kDBh5adCE7obYJC2vl2JgJHnZ/1sSv4oIiOwq/m1Ss=
+    key: AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc=
     comment: 
-    file: /home/me/.config/noisegate/a@host/authorized.d/25519_b@host.pub
+    file: /home/me/.config/noisegate/a@host/authorized.d/448_b@host.pub
     directory: /home/me/.config/noisegate/a@host/authorized.d
 
 **list** prints all entries sorted by name and fingerprint. Skipped files
@@ -595,7 +595,7 @@ are reported on stderr and do not change the exit code; a refused directory
 (e.g. writable by group/other) is exit 3.
 
     $ noisegate_guests list
-    b@host  SHA256:QKBOFWektI8E8mxkbWlXXhmDEim5fUXRFLQZ+iF7Kv8  /home/me/.config/noisegate/a@host/authorized.d/25519_b@host.pub
+    b@host  SHA256:QKBOFWektI8E8mxkbWlXXhmDEim5fUXRFLQZ+iF7Kv8  /home/me/.config/noisegate/a@host/authorized.d/448_b@host.pub
 
 **check** `NAME FINGERPRINT` verifies out of band: `ok` and exit 0 on a match,
 exit 4 (printing the actual fingerprints) on a mismatch, exit 1 when the name
@@ -698,10 +698,10 @@ payloads of messages 2 and 3.
 | Suite ID | Noise protocol name | Setting atom |
 |---:|---|---|
 | 1 | `Noise_XX_25519_ChaChaPoly_BLAKE2b` | `chachapoly_blake2b` |
-| 2 | `Noise_XX_25519_AESGCM_SHA512` | `aesgcm_sha512` (default) |
+| 2 | `Noise_XX_25519_AESGCM_SHA512` | `aesgcm_sha512` |
 | 3 | `Noise_XX_25519_AESGCM_SHA256` | `aesgcm_sha256` |
 | 4 | `Noise_XX_25519_AESGCM_BLAKE2b` | `aesgcm_blake2b` |
-| 5 | `Noise_XX_448_AESGCM_SHA512` | `aesgcm_sha512_448` |
+| 5 | `Noise_XX_448_AESGCM_SHA512` | `aesgcm_sha512_448` (default) |
 | 6 | `Noise_XX_448_ChaChaPoly_BLAKE2b` | `chachapoly_blake2b_448` |
 | 7 | `Noise_XX_448_AESGCM_BLAKE2b` | `aesgcm_blake2b_448` |
 | 8 | `Noise_XX_P384_AESGCM_SHA512` | `aesgcm_sha512_p384` |
@@ -742,10 +742,10 @@ refused as an identity key: the two formats can never be swapped silently.
 The file name carries no meaning: the loader takes the curve from the line
 and rejects a file whose curve names a different curve than the requested
 one. Keys are generated with `noisegate_guests init --curve CURVE`
-(default `25519`).
+(default `448`).
 
 Generating a key also writes the node's own authorized line next to the
-identity key as `<Curve>_<Name>.pub` (for example `25519_a@h.pub`, mode
+identity key as `<Curve>_<Name>.pub` (for example `448_a@h.pub`, mode
 0644). Copy that file into another node's authorized directory, or pass its
 one-line content as a variable. It is a convenience copy only:
 `noisegate_keys` never reads it back, the identity key file remains the
@@ -755,7 +755,7 @@ Replacement never writes through the path: an existing symlink is deleted
 generation cannot modify anything outside the key directory.
 
 Authorized public key files are named `<Curve>_<Name>.pub`, for example
-`25519_bob@host.pub` or `P384_carol@host.pub`. The prefix is the curve token
+`448_bob@host.pub` or `P384_carol@host.pub`. The prefix is the curve token
 followed by `_`; names may themselves contain `_` (for example
 `BP512_my_node_1.pub`). The file content is one authorized line
 `Name curve base64key [comment]`. On load, the prefix curve and the curve in
@@ -828,7 +828,7 @@ curve can neither connect nor be authorized.
 `noisegate_hs:respond(Socket, OwnName, Keys, Opts)` perform the three-flight
 handshake on a connected `gen_tcp` socket. `Keys` is the map returned by
 `noisegate_keys:load_or_generate/2`. Initiator options require `own_name`;
-`suite` defaults to `aesgcm_sha512`, while responder `accept_suites` defaults
+`suite` defaults to `aesgcm_sha512_448`, while responder `accept_suites` defaults
 to `[aesgcm_sha512]`. `handshake_timeout_ms` defaults to 5000 and
 `max_pending` defaults to 64. Other key-authorization options are passed to
 `noisegate_keys:check_peer/3`.

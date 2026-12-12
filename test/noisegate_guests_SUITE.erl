@@ -61,7 +61,7 @@ init_show_self(Config) ->
     G = dirs(Config, "n1"),
     {0, Out} = cmd(Config, ["init", "--node", "n1@h" | G]),
     [Line, FpLine] = binary:split(string:trim(Out), <<"\n">>, [global]),
-    ?assertMatch(<<"noisegate-25519 ", _/binary>>, Line),
+    ?assertMatch(<<"noisegate-448 ", _/binary>>, Line),
     ?assert(has(FpLine, "SHA256:")),
     ?assertEqual({0, Out}, cmd(Config, ["init", "--node", "n1@h" | G])),
     ?assertEqual({0, Out}, cmd(Config, ["show", "--self", "--node", "n1@h" | G])),

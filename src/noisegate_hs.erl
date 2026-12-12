@@ -97,7 +97,7 @@ initiate_handshake(Socket, TargetName, Keys, Opts, Deadline) ->
         false ->
             {error, bad_name};
         true ->
-            Suite = maps:get(suite, Opts, aesgcm_sha512),
+            Suite = maps:get(suite, Opts, aesgcm_sha512_448),
             case supported_suite(Suite) of
                 false ->
                     {error, bad_suite};

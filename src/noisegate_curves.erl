@@ -31,6 +31,7 @@
 
 -export([
     curves/0,
+    default/0,
     token/1,
     from_token/1,
     supported/1,
@@ -50,9 +51,14 @@
 
 -define(SEPARATOR, "_").
 
-%% The curve of the default suite (`aesgcm_sha512'); also the default curve
-%% for key generation.
--define(DEFAULT_CURVE, dh25519).
+%% The default curve for key generation; the curve of the default suite
+%% (`aesgcm_sha512_448').
+-define(DEFAULT_CURVE, dh448).
+
+%% The curve new keys get when no `curve' or `suite' is configured.
+-spec default() -> curve().
+default() ->
+    ?DEFAULT_CURVE.
 
 -spec curves() -> [curve()].
 curves() ->

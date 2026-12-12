@@ -38,7 +38,9 @@ log(Event, #{config := #{pid := Pid}}) ->
 collect_logs(Acc) ->
     receive {noisegate_log, M} -> collect_logs([M | Acc]) after 0 -> lists:reverse(Acc) end.
 
-keyopts(Base) -> #{dir => filename:join(Base, "key")}.
+%% The fixtures use 25519 keys; the curve is pinned explicitly (the default
+%% curve is 448, covered by its own test below).
+keyopts(Base) -> #{dir => filename:join(Base, "key"), curve => dh25519}.
 
 mode(Path) ->
     {ok, #file_info{mode = M}} = file:read_link_info(Path),
@@ -54,7 +56,7 @@ write_pub(Dir, File, Content) ->
     ok = file:change_mode(Path, 8#644),
     Path.
 
-%% The curve of the default suite; used by the 25519 fixture helpers.
+%% The 25519 curve; used by the fixture helpers (the default curve is 448).
 -define(DEFAULT, dh25519).
 
 %% Content of an authorized key file: one entry line
@@ -87,7 +89,7 @@ new_pair(dhbp512) -> crypto:generate_key(ecdh, brainpoolP512r1).
 auth_opts(Base) ->
     Dir = filename:join(Base, "auth"),
     mkdir(Dir, 8#755),
-    {Dir, #{authorized_dirs => [Dir], node_name => <<"me@host">>}}.
+    {Dir, #{authorized_dirs => [Dir], node_name => <<"me@host">>, curve => dh25519}}.
 
 dotfiles(Dir) ->
     {ok, Names} = file:list_dir(Dir),
@@ -125,6 +127,26 @@ identity_test_() ->
           {ok, dh25519, Secret} = decode_stored(Path),
           {ok, Info2} = noisegate_keys:load_or_generate(<<"a@h">>, O),
           ?assertEqual(Secret, noisegate_keys:secret(Info2))
+      end) end},
+     {"the default curve is 448",
+      fun() -> with_dir(fun(B) ->
+          Dir = filename:join(B, "key"),
+          {ok, Info} = noisegate_keys:load_or_generate(<<"a@h">>, #{dir => Dir}),
+          ?assertEqual(dh448, noisegate_keys:curve(Info)),
+          Path = filename:join(Dir, "id_noise"),
+          {ok, Content} = file:read_file(Path),
+          ?assertMatch([<<"noisegate-secret 448 ", _B64/binary>>, <<>>],
+                       binary:split(Content, <<"\n">>, [global])),
+          %% `noisegate-secret 448 ' (20) + 56-byte secret in base64 (76) + \n.
+          ?assertEqual(97, byte_size(Content)),
+          {ok, dh448, Secret} = decode_stored(Path),
+          ?assertEqual(56, byte_size(Secret)),
+          PubPath = filename:join(Dir, "448_a@h.pub"),
+          {ok, PubContent} = file:read_file(PubPath),
+          ?assertEqual(noisegate_keys:authorized_line(<<"a@h">>,
+                                                      noisegate_keys:public(Info),
+                                                      dh448),
+                       PubContent)
       end) end},
      {"own public key written as <Curve>_<Name>.pub next to the identity key",
       fun() -> with_dir(fun(B) ->
@@ -787,7 +809,7 @@ static_authorized_keys_test_() ->
           K1 = new_pub(), K2 = new_pub(), Other = new_pub(),
           O = #{authorized_keys => [{dh25519, base64:encode(K1), <<"a@h">>},
                                     {dh25519, base64:encode(K2), <<"b@h">>}],
-                node_name => <<"me@h">>},
+                node_name => <<"me@h">>, curve => dh25519},
           ?assertEqual(allowed, noisegate_keys:check_peer(<<"a@h">>, K1, O)),
           ?assertEqual(allowed, noisegate_keys:check_peer(<<"b@h">>, K2, O)),
           ?assertEqual(denied, noisegate_keys:check_peer(<<"a@h">>, Other, O)),
@@ -807,7 +829,7 @@ static_authorized_keys_test_() ->
       fun() ->
           K = new_pub(),
           O = #{authorized_keys => [{dh25519, K, 'a@h'}, {dh25519, K, <<"b@h">>}],
-                node_name => <<"me@h">>},
+                node_name => <<"me@h">>, curve => dh25519},
           ?assertEqual(allowed, noisegate_keys:check_peer(<<"a@h">>, K, O)),
           ?assertEqual(allowed, noisegate_keys:check_peer(<<"b@h">>, K, O))
       end},
@@ -818,7 +840,7 @@ static_authorized_keys_test_() ->
                    "noisegate-25519 ", binary_to_list(base64:encode(K2)), " b@h worker\n\n"],
           O = #{authorized_keys => [Lines,
                                     ["noisegate-25519 ", binary_to_list(base64:encode(K3)), " c@h"]],
-                node_name => <<"me@h">>},
+                node_name => <<"me@h">>, curve => dh25519},
           [?assertEqual(allowed, noisegate_keys:check_peer(N, K, O)) ||
               {N, K} <- [{<<"a@h">>, K1}, {<<"b@h">>, K2}, {<<"c@h">>, K3}]],
           {ok, Entries, []} = noisegate_keys:list_peers(O),
@@ -834,7 +856,7 @@ static_authorized_keys_test_() ->
           {KP384, _} = new_pair(dhp384),
           O = #{authorized_keys => [{<<"25519">>, base64:encode(K1), <<"a@h">>},
                                     {"P384", KP384, "b@h"}],
-                node_name => <<"me@h">>},
+                node_name => <<"me@h">>, curve => dh25519},
           ?assertEqual(allowed, noisegate_keys:check_peer(<<"a@h">>, K1, O)),
           ?assertEqual(allowed, noisegate_keys:check_peer(<<"b@h">>, KP384, O#{curve => dhp384})),
           ?assertEqual(unknown_name, noisegate_keys:check_peer(<<"b@h">>, KP384, O)),
@@ -877,7 +899,7 @@ static_authorized_keys_test_() ->
                                     {dh25519, "not-base64!", "b@h"},
                                     {not_a_curve, base64:encode(K), "c@h"},
                                     42],
-                node_name => <<"me@h">>},
+                node_name => <<"me@h">>, curve => dh25519},
           {allowed, Logs} = with_log(fun() -> noisegate_keys:check_peer(<<"a@h">>, K, O) end),
           ?assertEqual(allowed, allowed),
           ?assertEqual(3, length([L || L <- Logs, string:find(L, "authorized_keys") =/= nomatch]))

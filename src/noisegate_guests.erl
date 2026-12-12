@@ -166,7 +166,7 @@ usage() ->
     "Commands:\n"
     "  init --node NAME [--curve CURVE] [--no-generate]\n"
     "                                     create the directories and the identity key\n"
-    "                                     (default curve: 25519), print this node's\n"
+    "                                     (default curve: 448), print this node's\n"
     "                                     authorized line (curve, key, name) and fingerprint\n"
     "  add NAME KEY --curve CURVE [--comment TEXT] [--fingerprint FP]\n"
     "  add --line \"noisegate-CURVE KEY NAME [comment]\" [--curve CURVE] [--fingerprint FP]\n"
@@ -185,7 +185,7 @@ usage() ->
     "  --authorized-dir DIR  authorized directory, repeatable; `add` writes to the first\n"
     "  --node NAME           this node's name (to locate the default key directory)\n"
     "  --curve CURVE         curve of the key: 25519, 448, P384, P521, BP384 or BP512\n"
-    "                        (default: 25519); curves other than 25519 and 448 are\n"
+    "                        (default: 448); curves other than 25519 and 448 are\n"
     "                        herrie-specific, not standard Noise DH functions\n"
     "  -q, --quiet           only print errors and the primary result value\n"
     "  -h, --help            this text\n"
@@ -303,7 +303,7 @@ add_input(O, Pos, Env) ->
 
 %% The curve of the key comes from the curve field of the input line (the
 %% output of `init` and `show --self` carries it), or from the --curve option.
-%% Both together must agree. Without either, the default curve 25519 is used.
+%% Both together must agree. Without either, the default curve (448) is used.
 add_curve(O, LineCurve) ->
     OptCurve = case maps:find(curve, O) of
                    {ok, Str} ->
@@ -316,7 +316,7 @@ add_curve(O, LineCurve) ->
                end,
     case {OptCurve, LineCurve} of
         {undefined, undefined} ->
-            dh25519;
+            noisegate_curves:default();
         {undefined, Curve} ->
             Curve;
         {Curve, undefined} ->

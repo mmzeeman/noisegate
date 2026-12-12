@@ -144,7 +144,8 @@ unauthorized_and_name_binding(Config) ->
     {ok, TempAuthorization} =
         noisegate_keys:add_peer(NameC, noisegate_keys:public(KeyC),
                               #{authorized_dirs => ?config(auth_a, Config),
-                                node_name => ?config(name_a, Config)}),
+                                node_name => ?config(name_a, Config),
+                                curve => noisegate_keys:curve(KeyC)}),
     ?assertEqual(pang, peer:call(PeerA, net_adm, ping, [NodeC])),
     ?assert(log_contains(PeerC, "Add to the authorized directory")),
     ?assert(log_contains(PeerA, "probably not authorized there")),
@@ -152,7 +153,9 @@ unauthorized_and_name_binding(Config) ->
     {ok, _} = noisegate_keys:add_peer(?config(name_a, Config),
                                     noisegate_keys:public(?config(key_a, Config)),
                                     #{authorized_dirs => AuthC,
-                                      node_name => NameC}),
+                                      node_name => NameC,
+                                      curve => noisegate_keys:curve(
+                                                ?config(key_a, Config))}),
     ?assertEqual(pang, peer:call(PeerC, net_adm, ping, [NodeA])),
     ?assert(log_contains(PeerA, "Add to the authorized directory")),
     stop_peer(PeerC),
@@ -164,7 +167,8 @@ unauthorized_and_name_binding(Config) ->
     ok = file:delete(?config(auth_file_a, Config)),
     {ok, _} = noisegate_keys:add_peer(WrongName, noisegate_keys:public(KeyA),
                                     #{authorized_dirs => AuthB,
-                                      node_name => ?config(name_b, Config)}),
+                                      node_name => ?config(name_b, Config),
+                                      curve => noisegate_keys:curve(KeyA)}),
     ?assertEqual(pang, peer:call(PeerA, net_adm, ping,
                                  [?config(node_b, Config)])),
     ?assert(log_contains(PeerB, "peer authorization failed")),
@@ -239,7 +243,9 @@ idle_disconnect_reconnect_and_revocation(Config) ->
     {ok, _} = noisegate_keys:add_peer(?config(name_b, Config),
                                     noisegate_keys:public(?config(key_b, Config)),
                                     #{authorized_dirs => ?config(auth_a, Config),
-                                      node_name => ?config(name_a, Config)}),
+                                      node_name => ?config(name_a, Config),
+                                      curve => noisegate_keys:curve(
+                                                ?config(key_b, Config))}),
     ?assertEqual(pong, peer:call(PeerB, net_adm, ping, [NodeA])),
     ok.
 
@@ -745,7 +751,8 @@ start_plain_node(Root) ->
 authorize(Name, Keys, AuthDir) ->
     {ok, Path} = noisegate_keys:add_peer(Name, noisegate_keys:public(Keys),
                                        #{authorized_dirs => AuthDir,
-                                         node_name => Name}),
+                                         node_name => Name,
+                                         curve => noisegate_keys:curve(Keys)}),
     Path.
 
 install_log_capture(Peer) ->

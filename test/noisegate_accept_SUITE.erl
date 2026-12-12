@@ -270,8 +270,8 @@ foreign_authorized_key_startup_test(Config) ->
                                   node_name => ForeignName,
                                   curve => dhp521}),
     Opts = #{dir => Dir, authorized_dirs => [AuthDir], node_name => NodeName},
-    ?assertEqual({error, {foreign_authorized_key, ForeignPath, dhp521, dh25519}},
-                 noisegate_keys:check_authorized_curves(dh25519, Opts)),
+    ?assertEqual({error, {foreign_authorized_key, ForeignPath, dhp521, dh448}},
+                 noisegate_keys:check_authorized_curves(dh448, Opts)),
     %% A key of the node's own curve stays authorized.
     OwnName = <<"r8peer@localhost">>,
     OwnDir = filename:join(Root, "r8peer"),
@@ -280,7 +280,7 @@ foreign_authorized_key_startup_test(Config) ->
                                       #{authorized_dirs => [AuthDir],
                                         node_name => OwnName}),
     ok = file:delete(ForeignPath),
-    ?assertEqual(ok, noisegate_keys:check_authorized_curves(dh25519, Opts)),
+    ?assertEqual(ok, noisegate_keys:check_authorized_curves(dh448, Opts)),
     %% End to end: configuring the node refuses to start.
     case node() of
         nonode@nohost ->
@@ -297,7 +297,7 @@ foreign_authorized_key_startup_test(Config) ->
             noisegate_dist_config:create_config_table(),
             try
                 true = ets:insert(noisegate_dist_config,
-                                  [{suite, aesgcm_sha512},
+                                  [{suite, aesgcm_sha512_448},
                                    {dir, Dir},
                                    {authorized_dirs, [AuthDir]},
                                    {generate, true}]),
@@ -305,7 +305,7 @@ foreign_authorized_key_startup_test(Config) ->
                 try
                     ?assertEqual({error,
                                   {foreign_authorized_key, ForeignPath2,
-                                   dhp521, dh25519}},
+                                   dhp521, dh448}},
                                  noisegate_dist_config:configure_node(NodeName))
                 after
                     gen_server:stop(ConfigPid)
@@ -326,7 +326,7 @@ suite_curve_mismatch_startup_test(Config) ->
     Dir = filename:join(Root, "r1keys"),
     {ok, _} = noisegate_keys:load_or_generate(NodeName, #{dir => Dir}),
     Path = filename:join(Dir, "id_noise"),
-    ?assertEqual({error, {curve_mismatch, Path, dh25519, dhp384}},
+    ?assertEqual({error, {curve_mismatch, Path, dh448, dhp384}},
                  noisegate_keys:load_or_generate(
                    NodeName, #{dir => Dir, suite => aesgcm_sha512_p384})),
     ok.

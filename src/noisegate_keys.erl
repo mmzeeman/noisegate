@@ -241,9 +241,10 @@ dirs_for(Opts) ->
 
 %% Loads the identity key of `NodeName`, generating and persisting it when
 %% missing (unless generation is disabled). The curve comes from the `curve`
-%% or `suite` setting (the suite's curve), defaulting to `25519`, the curve of
-%% the default suite. A key file whose curve differs from that curve is
-%% rejected with an error naming both curves.
+%% or `suite` setting (the suite's curve), defaulting to `448'
+%% (`noisegate_curves:default()', the curve of the default suite). A key file
+%% whose curve differs from that curve is rejected with an error naming both
+%% curves.
 %%
 %% Concurrent starters end up with the same key: the key file is published with
 %% `file:make_link/2`, and the loser of the race reads the winner's key.
@@ -285,7 +286,7 @@ load_or_generate_1(Name, Opts) ->
     end.
 
 %% The curve of this load: the `curve` setting, else the curve of the `suite`
-%% setting, else the curve of the default suite.
+%% setting, else the default curve (the curve of the default suite).
 opts_curve(Opts) ->
     case maps:find(curve, Opts) of
         {ok, Curve} ->
@@ -295,7 +296,7 @@ opts_curve(Opts) ->
                 {ok, Suite} ->
                     noisegate_protocol:suite_curve(Suite);
                 error ->
-                    noisegate_protocol:suite_curve(aesgcm_sha512)
+                    noisegate_curves:default()
             end
     end.
 

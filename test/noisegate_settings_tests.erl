@@ -5,7 +5,7 @@
 defaults_test() ->
     without_env("NOISEGATE_OPTFILE", fun() ->
         {ok, Settings} = noisegate_settings:parse(),
-        ?assertEqual(aesgcm_sha512, maps:get(suite, Settings)),
+        ?assertEqual(aesgcm_sha512_448, maps:get(suite, Settings)),
         ?assertEqual([aesgcm_sha512], maps:get(accept_suites, Settings)),
         ?assertEqual(5000, maps:get(handshake_timeout_ms,
                                     maps:get(hs_opts, Settings))),

@@ -68,7 +68,7 @@ carrier_values(File) ->
                64, "a positive integer"}],
     maybe
         {ok, Parsed} ?= parse_positive_values(Values, #{}),
-        {ok, Suite} ?= parse_suite(file_value("suite", File, "aesgcm_sha512")),
+        {ok, Suite} ?= parse_suite(file_value("suite", File, "aesgcm_sha512_448")),
         {ok, AcceptSuites} ?= parse_suites(file_value("accept_suites", File,
                                                       "aesgcm_sha512")),
         KeyOptions = key_option_settings(File),
