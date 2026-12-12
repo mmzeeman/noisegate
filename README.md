@@ -750,6 +750,9 @@ identity key as `<Curve>_<Name>.pub` (for example `25519_a@h.pub`, mode
 one-line content as a variable. It is a convenience copy only:
 `noisegate_keys` never reads it back, the identity key file remains the
 source of truth, and a stale copy is replaced when the key is regenerated.
+Replacement never writes through the path: an existing symlink is deleted
+(the link, not its target) and replaced with a fresh regular file, so key
+generation cannot modify anything outside the key directory.
 
 Authorized public key files are named `<Curve>_<Name>.pub`, for example
 `25519_bob@host.pub` or `P384_carol@host.pub`. The prefix is the curve token

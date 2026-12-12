@@ -145,6 +145,28 @@ identity_test_() ->
           {ok, Content2} = file:read_file(Path),
           ?assertEqual(noisegate_keys:authorized_line(<<"a@h">>, Pub2, dh25519), Content2)
       end) end},
+     {"a symlinked own-pub copy is replaced, never written through",
+      fun() -> with_dir(fun(B) ->
+          O = keyopts(B),
+          Dir = maps:get(dir, O),
+          {ok, _} = noisegate_keys:load_or_generate(<<"a@h">>, O),
+          Path = filename:join(Dir, "25519_a@h.pub"),
+          %% A stale symlink pointing outside the key directory.
+          Victim = filename:join(B, "victim.txt"),
+          ok = file:write_file(Victim, <<"do not touch">>),
+          ok = file:make_symlink(Victim, Path),
+          {Pub2, Sec2} = new_pair(dh25519),
+          ok = file:delete(filename:join(Dir, "id_noise")),
+          {ok, Info2} = noisegate_keys:load_or_generate(
+                          <<"a@h">>, O#{keygen => fun() -> {Pub2, Sec2} end}),
+          ?assertEqual(Pub2, noisegate_keys:public(Info2)),
+          %% The symlink itself was replaced by a regular file; the target
+          %% outside the key directory is untouched.
+          {ok, #file_info{type = regular}} = file:read_link_info(Path),
+          {ok, Line} = file:read_file(Path),
+          ?assertEqual(noisegate_keys:authorized_line(<<"a@h">>, Pub2, dh25519), Line),
+          {ok, <<"do not touch">>} = file:read_file(Victim)
+      end) end},
      {"existing directory mode is never loosened",
       fun() -> with_dir(fun(B) ->
           O = keyopts(B),

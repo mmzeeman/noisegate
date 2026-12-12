@@ -351,23 +351,50 @@ publish_own_pub(Name, Dir, Curve, Pub) ->
         ok ->
             ok;
         {error, eexist} ->
-            case file:read_file(Path) of
-                {ok, Line} ->
-                    ok;
-                _ ->
-                    replace_own_pub(Path, Line)
-            end;
+            own_pub_exists(Path, Line, Dir);
         {error, Reason} ->
             logger:warning("noisegate_keys: could not write ~ts: ~p", [Path, Reason])
     end,
     Path.
 
-replace_own_pub(Path, Line) ->
-    case file:write_file(Path, [Line]) of
-        ok ->
-            file:change_mode(Path, 8#644);
+%% The path exists. Inspect it with `read_link_info' (lstat), which does not
+%% follow symlinks. A symlink is never followed and never written through:
+%% `file:delete' removes the link itself, leaving its target untouched, and a
+%% fresh regular file is published in its place. The same link-then-replace
+%% dance serves stale regular copies, so nothing is ever written through
+%% `Path' and a swap between the check and the write can only fail with
+%% eexist, never redirect a write outside the key directory.
+own_pub_exists(Path, Line, Dir) ->
+    case file:read_link_info(Path) of
+        {ok, #file_info{type = regular}} ->
+            case file:read_file(Path) of
+                {ok, Line} ->
+                    ok;
+                _ ->
+                    relink_own_pub(Path, Line, Dir)
+            end;
+        {ok, #file_info{type = symlink}} ->
+            logger:warning("noisegate_keys: ~ts is a symlink, replacing it "
+                           "with a regular file", [Path]),
+            relink_own_pub(Path, Line, Dir);
+        {ok, #file_info{type = Other}} ->
+            logger:warning("noisegate_keys: refusing to write ~ts: not a "
+                           "regular file but ~0p", [Path, Other]);
         {error, Reason} ->
-            logger:warning("noisegate_keys: could not update ~ts: ~p", [Path, Reason])
+            logger:warning("noisegate_keys: could not inspect ~ts: ~p", [Path, Reason])
+    end.
+
+relink_own_pub(Path, Line, Dir) ->
+    case file:delete(Path) of
+        ok ->
+            case publish(Dir, Path, 8#644, [Line]) of
+                ok ->
+                    ok;
+                {error, Reason} ->
+                    logger:warning("noisegate_keys: could not update ~ts: ~p", [Path, Reason])
+            end;
+        {error, Reason} ->
+            logger:warning("noisegate_keys: could not replace ~ts: ~p", [Path, Reason])
     end.
 
 %% The identity key file: one line `noisegate-secret <curve> <base64secret>'.
