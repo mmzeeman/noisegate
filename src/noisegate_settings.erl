@@ -289,7 +289,7 @@ env_optfile() ->
 
 %% Reads a config file in the spirit of `-ssl_dist_optfile`: Erlang term
 %% syntax, one `{Key, Value}` tuple per setting, for example `{suite,
-%% aesgcm_blake2b}.` or `{authorized_keys, [{"a@h", "25519", "base64key"}]}.`.
+%% aesgcm_blake2b}.` or `{authorized_keys, [{"25519", "base64key", "a@h"}]}.`.
 %% Values accept the native terms and their string forms.
 %%
 %% The file is read through `erl_prim_loader:read_file/1`, like

@@ -133,10 +133,10 @@ add_test_() ->
           {0, Out, <<>>} = add(["p1@h", b64(P1), "--comment", "first one"], G),
           ?assert(contains(Out, "added")),
           ?assert(contains(Out, fp(P1))),
-          {0, Out2, _} = add(["--line", "p2@h 25519 " ++ b64(P2) ++ " some comment"], G),
+          {0, Out2, _} = add(["--line", "noisegate-25519 " ++ b64(P2) ++ " p2@h some comment"], G),
           ?assert(contains(Out2, fp(P2))),
           {0, Out4, _} = run(["add", "-" | G],
-                             #{stdin => <<"\n# fingerprint x\np3@h 25519 ", (base64:encode(P3))/binary, "\n\n">>}),
+                             #{stdin => <<"\n# fingerprint x\nnoisegate-25519 ", (base64:encode(P3))/binary, " p3@h\n\n">>}),
           ?assert(contains(Out4, fp(P3))),
           O = keys_opts(K, A),
           [?assertEqual(allowed, noisegate_keys:check_peer(N, P, O))
@@ -185,7 +185,7 @@ add_test_() ->
      {"stdin with two lines -> usage error, nothing written",
       fun() -> with_dir(fun(B) ->
           {_K, A, G} = node_dirs(B, "b"),
-          L = fun(N) -> ["p", N, "@h 25519 ", b64(new_pub()), "\n"] end,
+          L = fun(N) -> ["noisegate-25519 ", b64(new_pub()), " p", N, "@h\n"] end,
           Stdin = unicode:characters_to_binary([L("1"), L("2")]),
           ?assertMatch({2, <<>>, _}, run(["add", "-" | G], #{stdin => Stdin})),
           ?assertMatch({2, <<>>, _}, run(["add", "-" | G], #{stdin => <<"\n">>})),
@@ -195,7 +195,7 @@ add_test_() ->
       fun() -> with_dir(fun(B) ->
           {_K, _A, G} = node_dirs(B, "b"),
           Key = new_pub(),
-          Line = unicode:characters_to_binary(["a@h 25519 ", b64(Key), "\n"]),
+          Line = unicode:characters_to_binary(["noisegate-25519 ", b64(Key), " a@h\n"]),
           {0, _, _} = run(["add", "-" | G], #{stdin => fun() -> Line end})
       end) end}].
 
@@ -374,7 +374,7 @@ usage_test_() ->
           Key = new_pub(),
           {0, InitOut, <<>>} = run(["init", "-q", "--node", "a@h" | G]),
           [Only] = binary:split(InitOut, <<"\n">>, [global, trim_all]),
-          ?assertMatch(<<"a@h 25519 ", _/binary>>, Only),
+          ?assertMatch(<<"noisegate-25519 ", _/binary>>, Only),
           {0, AddOut, <<>>} = add(["b@h", b64(Key), "-q"], G),
           ?assertEqual(list_to_binary(fp(Key) ++ "\n"), AddOut),
           {0, <<>>, <<>>} = run(["remove", "-q", "b@h" | G])

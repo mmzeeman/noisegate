@@ -83,14 +83,14 @@ key_options_test_() ->
                     "{key_file, \"custom_x25519\"}.\n"
                     "{generate, false}.\n"
                     "{authorized_dirs, [\"/a\", \"/b\"]}.\n"
-                    "{authorized_keys, [{\"a@h\", \"QUJD\"}]}.\n",
+                    "{authorized_keys, [{\"25519\", \"QUJD\", \"a@h\"}]}.\n",
                     fun(Path) ->
               {ok, Settings} = noisegate_settings:parse(#{optfile => Path}),
               ?assertEqual(#{dir => "/keys",
                              key_file => "custom_x25519",
                              generate => false,
                              authorized_dirs => ["/a", "/b"],
-                             authorized_keys => [{"a@h", "QUJD"}]},
+                             authorized_keys => [{"25519", "QUJD", "a@h"}]},
                            maps:get(key_options, Settings))
           end)
       end},

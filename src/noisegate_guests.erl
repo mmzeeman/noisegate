@@ -167,11 +167,11 @@ usage() ->
     "  init --node NAME [--curve CURVE] [--no-generate]\n"
     "                                     create the directories and the identity key\n"
     "                                     (default curve: 25519), print this node's\n"
-    "                                     authorized line (name, curve, key) and fingerprint\n"
+    "                                     authorized line (curve, key, name) and fingerprint\n"
     "  add NAME KEY --curve CURVE [--comment TEXT] [--fingerprint FP]\n"
-    "  add --line \"NAME CURVE KEY [comment]\" [--curve CURVE] [--fingerprint FP]\n"
+    "  add --line \"noisegate-CURVE KEY NAME [comment]\" [--curve CURVE] [--fingerprint FP]\n"
     "  add -                              read the output of init/show --self from stdin\n"
-    "                                     (a NAME CURVE KEY line; lines starting with\n"
+    "                                     (a noisegate-CURVE KEY NAME line; lines starting with\n"
     "                                     # are ignored); the curve of the key comes\n"
     "                                     from the line or --curve\n"
     "  remove NAME [--fingerprint FP | --all]\n"
@@ -329,8 +329,8 @@ add_curve(O, LineCurve) ->
                                                      noisegate_curves:token(Line)])})
     end.
 
-%% Splits the input into one entry line `NAME CURVE KEY [comment]'; the curve
-%% field is part of the line.
+%% Splits the input into one entry line
+%% `noisegate-CURVE KEY NAME [comment]'; the curve field is part of the line.
 parse_line(Text) ->
     Lines = [L || L <- string:split(Text, "\n", all), string:trim(L) =/= "",
                   hd(string:trim(L)) =/= $#],
@@ -338,22 +338,22 @@ parse_line(Text) ->
         [Only] ->
             entry_line(Only);
         _ ->
-            throw({usage, "expected a line of the form: NAME CURVE KEY [comment]"})
+            throw({usage, "expected a line of the form: noisegate-CURVE KEY NAME [comment]"})
     end.
 
 entry_line(Line) ->
     Trimmed = string:trim(Line),
     case string:lexemes(Trimmed, " \t") of
-        [N, CurveStr, K | C] ->
+        ["noisegate-" ++ CurveStr, K, N | C] ->
             case noisegate_curves:from_token(CurveStr) of
                 {ok, Curve} ->
                     {N, K, case C of [] -> none; _ -> lists:flatten(lists:join(" ", C)) end,
                      Curve};
                 error ->
-                    throw({usage, "unknown curve: " ++ printable(CurveStr)})
+                    throw({usage, "unknown curve: " ++ printable("noisegate-" ++ CurveStr)})
             end;
         _ ->
-            throw({usage, "expected a line of the form: NAME CURVE KEY [comment]"})
+            throw({usage, "expected a line of the form: noisegate-CURVE KEY NAME [comment]"})
     end.
 
 stdin_text(Env) ->

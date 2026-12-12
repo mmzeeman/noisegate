@@ -106,7 +106,7 @@ the directory mode 700) plus a copy of this node's own authorized line as
 `<Curve>_<Name>.pub` (mode 644), and prints the authorized line and the
 fingerprint:
 
-    alice@alice.example.com 25519 <base64 public key>
+    noisegate-25519 <base64 public key> alice@alice.example.com
     # fingerprint SHA256:...
 
 The identity key is a Curve25519 key by default; `--curve CURVE` generates
@@ -372,7 +372,7 @@ Inside a list, `{file, "PATH"}` items expand in place, so mounted key files
 can be combined with entries listed directly:
 
     {authorized_keys, [
-        {"alice@alice.example.com", "pWEtzDwNCbr6YlNjYNPIh931+jJTcN7GY5RZI0danWA="},
+        {"25519", "pWEtzDwNCbr6YlNjYNPIh931+jJTcN7GY5RZI0danWA=", "alice@alice.example.com"},
         {file, "/run/secrets/noisegate_authorized_keys"}
     ]}.
 
@@ -381,22 +381,23 @@ can be combined with entries listed directly:
 The cluster's authorized keys can be listed directly in the configuration
 file, which avoids the `authorized.d` directory machinery entirely — useful
 when the peer set is fixed, as in Kubernetes or Docker deployments. Each
-entry is `{Name, Curve, Base64Key}` (a raw key is also accepted); the curve
+entry is `{Curve, Base64Key, Name}` (a raw key is also accepted); the curve
 is the key's curve token (`"25519"`, `"448"`, `"P384"`, `"P521"`, `"BP384"` or
 `"BP512"`) or a curve atom such as `dh25519`. Text entries are entry lines
-`"name curve base64key [comment]"`; every line carries its own curve:
+`"noisegate-<curve> <base64key> <name> [comment]"`; every line carries its own
+curve:
 
     {authorized_keys, [
-        {"alice@alice.example.com", "25519", "pWEtzDwNCbr6YlNjYNPIh931+jJTcN7GY5RZI0danWA="},
-        {"bob@bob.example.com",     "25519", "gNpF3uHlBFLX8TKhZYmJBfMotlbNUfXTbcifHD7stVc="},
-        {"carol@carol.example.com", "P384",  "SJ8sst+8jB7Ttw3qL1MT7woLCb17Xba6ZQ2s8Oh+2VU="}
+        {"25519", "pWEtzDwNCbr6YlNjYNPIh931+jJTcN7GY5RZI0danWA=", "alice@alice.example.com"},
+        {"25519", "gNpF3uHlBFLX8TKhZYmJBfMotlbNUfXTbcifHD7stVc=", "bob@bob.example.com"},
+        {"P384",  "SJ8sst+8jB7Ttw3qL1MT7woLCb17Xba6ZQ2s8Oh+2VU=", "carol@carol.example.com"}
     ]}.
 
 A text value holds one entry line per key:
 
     {authorized_keys,
-     "alice@alice.example.com 25519 pWEtzDwNCbr6YlNjYNPIh931+jJTcN7GY5RZI0danWA=\n"
-     "bob@bob.example.com 25519 gNpF3uHlBFLX8TKhZYmJBfMotlbNUfXTbcifHD7stVc=\n"}.
+     "noisegate-25519 pWEtzDwNCbr6YlNjYNPIh931+jJTcN7GY5RZI0danWA= alice@alice.example.com\n"
+     "noisegate-25519 gNpF3uHlBFLX8TKhZYmJBfMotlbNUfXTbcifHD7stVc= bob@bob.example.com\n"}.
 
 The entries are checked on every handshake, exactly like `authorized.d`
 files: a peer whose announced name and key do not match an entry is
@@ -416,8 +417,8 @@ with the ConfigMap containing everything except the private key:
 
     {dir, "/var/lib/noisegate"}.
     {authorized_keys, [
-        {"alice@alice.default.svc.cluster.local", "pWEtzDwNCbr6YlNjYNPIh931+jJTcN7GY5RZI0danWA="},
-        {"bob@bob.default.svc.cluster.local",     "gNpF3uHlBFLX8TKhZYmJBfMotlbNUfXTbcifHD7stVc="}
+        {"25519", "pWEtzDwNCbr6YlNjYNPIh931+jJTcN7GY5RZI0danWA=", "alice@alice.default.svc.cluster.local"},
+        {"25519", "gNpF3uHlBFLX8TKhZYmJBfMotlbNUfXTbcifHD7stVc=", "bob@bob.default.svc.cluster.local"}
     ]}.
 
 The identity key file name can also be configured with `key_file`
@@ -486,7 +487,7 @@ both to the container through volume mounts:
       name: noisegate-authorized-keys
     stringData:
       authorized_keys: |
-        alice@alice.default.svc.cluster.local 25519 pWEtzDwNCbr6YlNjYNPIh931+jJTcN7GY5RZI0danWA=
+        noisegate-25519 pWEtzDwNCbr6YlNjYNPIh931+jJTcN7GY5RZI0danWA= alice@alice.default.svc.cluster.local
         bob@bob.default.svc.cluster.local 25519 gNpF3uHlBFLX8TKhZYmJBfMotlbNUfXTbcifHD7stVc=
 
 The pod mounts the ConfigMap at `/etc/noisegate`, the identity Secret at
@@ -548,13 +549,13 @@ unless `--no-generate`. Idempotent; never loosens existing permissions. Prints
 the authorized line and the fingerprint (with `-q` only the line):
 
     $ noisegate_guests init --node a@host
-    a@host 25519 VL6m3WhoKZLs0j95m230Xi/BBTHuBcr5/p93erEUuSI=
+    noisegate-25519 VL6m3WhoKZLs0j95m230Xi/BBTHuBcr5/p93erEUuSI= a@host
     # fingerprint SHA256:T9bHjMsbNZSPpp28o8nVzNhn4+E4W7yDoNB0aEs+c+E
 
 **add** authorizes a peer. The fingerprint is always printed (with `-q` only
 the fingerprint). With `--fingerprint FP` (with or without `SHA256:`) nothing is
 written unless it matches (exit 4). Forms: `add NAME KEY [--comment TEXT]`,
-`add --line "NAME CURVE KEY [comment]"`, and `add -` (one line from stdin;
+`add --line "noisegate-CURVE KEY NAME [comment]"`, and `add -` (one line from stdin;
 empty lines and lines starting with `#` are ignored, so the output of `init`
 and `show --self` can be piped in). The curve of the key comes from the curve
 field of the line (also accepted by `--line`), or from `--curve`, and defaults
@@ -729,7 +730,7 @@ Identity key files and authorized entries use different line shapes, so the
 two can never be mistaken for each other:
 
     noisegate-secret <Curve> <base64 secret bytes>    (identity key file)
-    <Name> <Curve> <base64 key bytes> [comment]       (authorized line)
+    noisegate-<Curve> <base64 key bytes> <Name> [comment]  (authorized line)
 
 The curve is the curve token (`25519`, `448`, `P384`, `P521`, `BP384` or
 `BP512`). An identity (private) key file holds the `dhlen`-byte secret key;
@@ -742,6 +743,13 @@ The file name carries no meaning: the loader takes the curve from the line
 and rejects a file whose curve names a different curve than the requested
 one. Keys are generated with `noisegate_guests init --curve CURVE`
 (default `25519`).
+
+Generating a key also writes the node's own authorized line next to the
+identity key as `<Curve>_<Name>.pub` (for example `25519_a@h.pub`, mode
+0644). Copy that file into another node's authorized directory, or pass its
+one-line content as a variable. It is a convenience copy only:
+`noisegate_keys` never reads it back, the identity key file remains the
+source of truth, and a stale copy is replaced when the key is regenerated.
 
 Authorized public key files are named `<Curve>_<Name>.pub`, for example
 `25519_bob@host.pub` or `P384_carol@host.pub`. The prefix is the curve token

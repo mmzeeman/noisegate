@@ -57,7 +57,8 @@ write_pub(Dir, File, Content) ->
 %% The curve of the default suite; used by the 25519 fixture helpers.
 -define(DEFAULT, dh25519).
 
-%% Content of an authorized key file: one entry line `name curve base64key'.
+%% Content of an authorized key file: one entry line
+%% `noisegate-<curve> <base64key> <name>'.
 auth_content(Name, Key) ->
     auth_content(dh25519, Name, Key).
 auth_content(Curve, Name, Key) ->
@@ -185,7 +186,8 @@ identity_test_() ->
                 {bad_key_length, Path, dh25519, 32}},
                {<<"noisegate-secret 25519 !!!notbase64!!!\n">>, {bad_key, Path}},
                {<<"noisegate-secret 25519\n">>, {wrong_key_format, Path}},
-               {<<"a@h 25519 ", (base64:encode(crypto:strong_rand_bytes(32)))/binary, "\n">>,
+               {<<"noisegate-25519 ", (base64:encode(crypto:strong_rand_bytes(32)))/binary,
+                  " a@h\n">>,
                 {wrong_key_format, Path}},
                {<<"noisegate-secret 25519 ", (base64:encode(crypto:strong_rand_bytes(32)))/binary, "\n"
                   "noisegate-secret 25519 ", (base64:encode(crypto:strong_rand_bytes(32)))/binary, "\n">>,
@@ -389,9 +391,9 @@ check_peer_test_() ->
           {Dir, O} = auth_opts(B),
           K1 = new_pub(), K2 = new_pub(), K3 = new_pub(),
           B1 = base64:encode(K1), B2 = base64:encode(K2), B3 = base64:encode(K3),
-          write_pub(Dir, "25519_a.1.pub", [<<"a@h 25519 ", B1/binary, " my laptop, 2024">>]),
-          write_pub(Dir, "25519_a.2.pub", [<<"a@h\t25519\t", B2/binary, "\n\n">>]),
-          write_pub(Dir, "25519_a.3.pub", [<<"\n", "a@h 25519 ", B3/binary, "\r\n">>]),
+          write_pub(Dir, "25519_a.1.pub", [<<"noisegate-25519 ", B1/binary, " a@h my laptop, 2024">>]),
+          write_pub(Dir, "25519_a.2.pub", [<<"noisegate-25519\t", B2/binary, "\ta@h\n\n">>]),
+          write_pub(Dir, "25519_a.3.pub", [<<"\n", "noisegate-25519 ", B3/binary, " a@h\r\n">>]),
           [?assertEqual(allowed, noisegate_keys:check_peer(<<"a@h">>, K, O)) || K <- [K1, K2, K3]]
       end) end},
      {"files that do not match their name prefix or have no valid entry line are skipped",
@@ -406,13 +408,13 @@ check_peer_test_() ->
           write_pub(Dir, "25519_old.pub", <<Enc/binary, "\n">>),                        %% old format: bare base64
           write_pub(Dir, "25519_old2.pub", <<"g@h ", Enc/binary, "\n">>),               %% old format: no curve field
           write_pub(Dir, "25519_old3.pub", <<"noisegate-key 1 25519\n", Enc/binary, "\n">>),
-          write_pub(Dir, "25519_bad1.pub", <<"g@h 25519 not-base64!!\n">>),
-          write_pub(Dir, "25519_bad2.pub", <<"g@h 25519 ", (base64:encode(<<1, 2, 3>>))/binary, "\n">>),
-          write_pub(Dir, "25519_bad3.pub", <<"../x@h 25519 ", Enc/binary, "\n">>),
-          write_pub(Dir, "25519_bad4.pub", <<"g@h 25519 ", Enc/binary, "\ng@h 25519 ", Enc/binary, "\n">>),
+          write_pub(Dir, "25519_bad1.pub", <<"noisegate-25519 not-base64!! g@h\n">>),
+          write_pub(Dir, "25519_bad2.pub", <<"noisegate-25519 ", (base64:encode(<<1, 2, 3>>))/binary, " g@h\n">>),
+          write_pub(Dir, "25519_bad3.pub", <<"noisegate-25519 ", Enc/binary, " ../x@h\n">>),
+          write_pub(Dir, "25519_bad4.pub", <<"noisegate-25519 ", Enc/binary, " g@h\nnoisegate-25519 ", Enc/binary, " g@h\n">>),
           write_pub(Dir, "25519_bad5.pub", <<>>),
           write_pub(Dir, "25519_bad6.pub", <<"g@h 999\n">>),
-          write_pub(Dir, "25519_bad7.pub", <<"g@h NOPE ", Enc/binary, "\n">>),
+          write_pub(Dir, "25519_bad7.pub", <<"noisegate-NOPE ", Enc/binary, " g@h\n">>),
           write_auth(Dir, "good.pub", <<"g@h">>, K),
           {R, Logs} = with_log(fun() -> noisegate_keys:check_peer(<<"g@h">>, K, O) end),
           ?assertEqual(allowed, R),
@@ -623,7 +625,8 @@ list_peers_test_() ->
       fun() -> with_dir(fun(B) ->
           {Dir, O} = auth_opts(B),
           K1 = new_pub(), K2 = new_pub(),
-          write_pub(Dir, "25519_a.pub", [<<"a@h 25519 ", (base64:encode(K1))/binary, " my  comment\n">>]),
+          write_pub(Dir, "25519_a.pub", [<<"noisegate-25519 ", (base64:encode(K1))/binary,
+                                          " a@h my  comment\n">>]),
           write_auth(Dir, "b.pub", <<"b@h">>, K2),
           write_pub(Dir, ".dot.pub", iolist_to_binary(auth_content(<<"c@h">>, K2))),
           write_pub(Dir, "25519_notpub.txt", iolist_to_binary(auth_content(<<"c@h">>, K2))),
@@ -727,13 +730,14 @@ ensure_dirs_test_() ->
       end) end}].
 
 add_peer_comment_test_() ->
-    [{"comment is stored as `name key comment`; format stays loadable",
+    [{"comment is stored as `noisegate-curve key name comment`; format stays loadable",
       fun() -> with_dir(fun(B) ->
           {Dir, O} = auth_opts(B),
           K = new_pub(),
           {ok, P} = noisegate_keys:add_peer(<<"a@h">>, K, O#{comment => "build server"}),
           {ok, CommentedContent} = file:read_file(P),
-          ?assertEqual(iolist_to_binary(<<"a@h 25519 ", (base64:encode(K))/binary, " build server\n">>),
+          ?assertEqual(iolist_to_binary(<<"noisegate-25519 ", (base64:encode(K))/binary,
+                                          " a@h build server\n">>),
                        CommentedContent),
           ?assertEqual({ok, P}, noisegate_keys:add_peer(<<"a@h">>, K, O#{comment => <<"build server">>})),
           ?assertEqual(allowed, noisegate_keys:check_peer(<<"a@h">>, K, O)),
@@ -758,8 +762,8 @@ static_authorized_keys_test_() ->
     [{"tuples authorize like .pub files",
       fun() ->
           K1 = new_pub(), K2 = new_pub(), Other = new_pub(),
-          O = #{authorized_keys => [{<<"a@h">>, dh25519, base64:encode(K1)},
-                                    {<<"b@h">>, dh25519, base64:encode(K2)}],
+          O = #{authorized_keys => [{dh25519, base64:encode(K1), <<"a@h">>},
+                                    {dh25519, base64:encode(K2), <<"b@h">>}],
                 node_name => <<"me@h">>},
           ?assertEqual(allowed, noisegate_keys:check_peer(<<"a@h">>, K1, O)),
           ?assertEqual(allowed, noisegate_keys:check_peer(<<"b@h">>, K2, O)),
@@ -770,7 +774,7 @@ static_authorized_keys_test_() ->
      {"curve in the tuple decides the curve of the check",
       fun() ->
           {KP384, _} = new_pair(dhp384),
-          O = #{authorized_keys => [{<<"a@h">>, dhp384, KP384}],
+          O = #{authorized_keys => [{dhp384, KP384, <<"a@h">>}],
                 node_name => <<"me@h">>},
           ?assertEqual(allowed, noisegate_keys:check_peer(<<"a@h">>, KP384, O#{curve => dhp384})),
           ?assertEqual(unknown_name, noisegate_keys:check_peer(<<"a@h">>, KP384, O)),
@@ -779,7 +783,7 @@ static_authorized_keys_test_() ->
      {"atom names and raw keys are accepted",
       fun() ->
           K = new_pub(),
-          O = #{authorized_keys => [{'a@h', dh25519, K}, {<<"b@h">>, dh25519, K}],
+          O = #{authorized_keys => [{dh25519, K, 'a@h'}, {dh25519, K, <<"b@h">>}],
                 node_name => <<"me@h">>},
           ?assertEqual(allowed, noisegate_keys:check_peer(<<"a@h">>, K, O)),
           ?assertEqual(allowed, noisegate_keys:check_peer(<<"b@h">>, K, O))
@@ -787,10 +791,10 @@ static_authorized_keys_test_() ->
      {"authorized lines with a curve field are accepted",
       fun() ->
           K1 = new_pub(), K2 = new_pub(), K3 = new_pub(),
-          Lines = ["a@h 25519 ", binary_to_list(base64:encode(K1)), "\n",
-                   "b@h 25519 ", binary_to_list(base64:encode(K2)), " worker\n\n"],
+          Lines = ["noisegate-25519 ", binary_to_list(base64:encode(K1)), " a@h\n",
+                   "noisegate-25519 ", binary_to_list(base64:encode(K2)), " b@h worker\n\n"],
           O = #{authorized_keys => [Lines,
-                                    ["c@h 25519 ", binary_to_list(base64:encode(K3))]],
+                                    ["noisegate-25519 ", binary_to_list(base64:encode(K3)), " c@h"]],
                 node_name => <<"me@h">>},
           [?assertEqual(allowed, noisegate_keys:check_peer(N, K, O)) ||
               {N, K} <- [{<<"a@h">>, K1}, {<<"b@h">>, K2}, {<<"c@h">>, K3}]],
@@ -805,8 +809,8 @@ static_authorized_keys_test_() ->
       fun() ->
           K1 = new_pub(),
           {KP384, _} = new_pair(dhp384),
-          O = #{authorized_keys => [{<<"a@h">>, <<"25519">>, base64:encode(K1)},
-                                    {"b@h", "P384", KP384}],
+          O = #{authorized_keys => [{<<"25519">>, base64:encode(K1), <<"a@h">>},
+                                    {"P384", KP384, "b@h"}],
                 node_name => <<"me@h">>},
           ?assertEqual(allowed, noisegate_keys:check_peer(<<"a@h">>, K1, O)),
           ?assertEqual(allowed, noisegate_keys:check_peer(<<"b@h">>, KP384, O#{curve => dhp384})),
@@ -825,7 +829,7 @@ static_authorized_keys_test_() ->
       end},
      {"no default authorized.d when only authorized_keys is set",
       fun() -> with_dir(fun(B) ->
-          O = (keyopts(B))#{authorized_keys => [{"a@h", dh25519, base64:encode(new_pub())}],
+          O = (keyopts(B))#{authorized_keys => [{dh25519, base64:encode(new_pub()), "a@h"}],
                             node_name => <<"me@h">>},
           ?assertEqual([], noisegate_keys:authorized_dirs(<<"me@h">>, O)),
           K = new_pub(),
@@ -839,16 +843,16 @@ static_authorized_keys_test_() ->
           {Dir, O0} = auth_opts(B),
           K1 = new_pub(), K2 = new_pub(),
           write_auth(Dir, "a.pub", <<"a@h">>, K1),
-          O = O0#{authorized_keys => [{"b@h", dh25519, base64:encode(K2)}]},
+          O = O0#{authorized_keys => [{dh25519, base64:encode(K2), "b@h"}]},
           ?assertEqual(allowed, noisegate_keys:check_peer(<<"a@h">>, K1, O)),
           ?assertEqual(allowed, noisegate_keys:check_peer(<<"b@h">>, K2, O))
       end) end},
      {"malformed entries are skipped with a warning",
       fun() ->
           K = new_pub(),
-          O = #{authorized_keys => [{"a@h", dh25519, base64:encode(K)},
-                                    {"b@h", dh25519, "not-base64!"},
-                                    {"c@h", not_a_curve, base64:encode(K)},
+          O = #{authorized_keys => [{dh25519, base64:encode(K), "a@h"},
+                                    {dh25519, "not-base64!", "b@h"},
+                                    {not_a_curve, base64:encode(K), "c@h"},
                                     42],
                 node_name => <<"me@h">>},
           {allowed, Logs} = with_log(fun() -> noisegate_keys:check_peer(<<"a@h">>, K, O) end),
@@ -857,7 +861,7 @@ static_authorized_keys_test_() ->
       end},
      {"add_peer needs a directory, remove_peer finds nothing",
       fun() ->
-          O = #{authorized_keys => [{"a@h", dh25519, base64:encode(new_pub())}],
+          O = #{authorized_keys => [{dh25519, base64:encode(new_pub()), "a@h"}],
                 node_name => <<"me@h">>},
           ?assertEqual({error, no_authorized_dir},
                        noisegate_keys:add_peer(<<"b@h">>, new_pub(), O)),

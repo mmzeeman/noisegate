@@ -60,13 +60,14 @@
 -define(MAX_NAME, 255).
 
 -type node_name() :: atom() | binary() | string().
-%% An authorized key entry: a `{Name, Curve, Key}` tuple with the curve as a
+%% An authorized key entry: a `{Curve, Key, Name}` tuple with the curve as a
 %% token (`"25519"`, `"P384"`, ...) or as a curve atom (`dh25519`, ...), and a
-%% base64 (or raw) key -- or an entry line "name curve base64key [comment]"
+%% base64 (or raw) key -- or an entry line
+%% "noisegate-<curve> <base64key> <name> [comment]"
 %% as a string or binary. Comments belong in the config file as `%` lines,
 %% not in the tuples.
--type authorized_key() :: {node_name(), noisegate_curves:curve() | string() | binary(),
-                           string() | binary()} |
+-type authorized_key() :: {noisegate_curves:curve() | string() | binary(),
+                           string() | binary(), node_name()} |
                           string() | binary().
 -type opts() :: #{dir             => file:filename(),
                   key_file        => file:filename() | string() | binary() | atom(),
@@ -582,13 +583,14 @@ curve(#{curve := Curve}) -> Curve.
 generated(#{generated := Generated}) -> Generated.
 
 %% The line to put in an authorized directory file:
-%% `<name> <curve> <base64key>\\n'. The file that holds it must be named
-%% `<Curve>_<Name>.pub' and must carry the same curve in the line.
+%% The line to put in an authorized directory file, in the order used by ssh:
+%% `noisegate-<curve> <base64key> <name>\\n'. The file that holds it must be
+%% named `<Curve>_<Name>.pub' and must carry the same curve in the line.
 -spec authorized_line(node_name(), binary(), noisegate_curves:curve()) -> binary().
 authorized_line(NodeName, Key, Curve) ->
     {ok, Name} = name_to_binary(NodeName),
-    iolist_to_binary([Name, " ", noisegate_curves:token(Curve), " ",
-                      base64:encode(Key), "\n"]).
+    iolist_to_binary(["noisegate-", noisegate_curves:token(Curve), " ",
+                      base64:encode(Key), " ", Name, "\n"]).
 
 %% Accepts a binary `name@host` of at most 255 bytes made of `[A-Za-z0-9_.-]`,
 %% without `..` and without a leading `.` in either part. Creates no atoms.
@@ -812,19 +814,20 @@ static_entries_2(Items) ->
                              Item <- Items, Item =/= "", Item =/= <<>>]),
     lists:append([static_entry(Line) || Line <- Lines]).
 
-%% `{Name, Curve, Key}` tuples authorize like .pub files: the curve is a token
+%% `{Curve, Key, Name}` tuples authorize like .pub files: the curve is a token
 %% (`"25519"', `"P384"', ...) or a curve atom, and is stated in the tuple.
-static_item({Name, Curve, Key}) ->
-    case {name_to_binary(Name), tuple_curve(Curve), key_to_b64(Key)} of
-        {{ok, NameBin}, {ok, CurveAtom}, {ok, KeyBin}} ->
-            [<<NameBin/binary, " ", (token(CurveAtom))/binary, " ", KeyBin/binary>>];
+static_item({Curve, Key, Name}) ->
+    case {tuple_curve(Curve), key_to_b64(Key), name_to_binary(Name)} of
+        {{ok, CurveAtom}, {ok, KeyBin}, {ok, NameBin}} ->
+            [<<"noisegate-", (token(CurveAtom))/binary, " ", KeyBin/binary,
+              " ", NameBin/binary>>];
         _ ->
             warn(?STATIC_FILE,
-                 io_lib:format("invalid authorized_keys entry: ~0tp", [{Name, Curve, Key}])),
+                 io_lib:format("invalid authorized_keys entry: ~0tp", [{Curve, Key, Name}])),
             []
     end;
-%% Text entries are entry lines `name curve base64key [comment]'; each line
-%% carries its own curve.
+%% Text entries are entry lines `noisegate-<curve> <base64key> <name>
+%% [comment]'; each line carries its own curve.
 static_item(Line) when is_binary(Line) ->
     static_text_lines(Line);
 static_item(Line) when is_list(Line), Line =/= [] ->
@@ -864,7 +867,7 @@ static_text_lines(Bin) ->
 
 static_entry(Line) ->
     case parse_entry(Line) of
-        {ok, Curve, Name, Key, Comment} ->
+        {ok, Curve, Key, Name, Comment} ->
             [#{name => Name, key => Key, curve => Curve,
                fingerprint => binary_to_list(fingerprint(Key)),
                comment => Comment, file => ?STATIC_FILE, dir => ?STATIC_FILE,
@@ -987,11 +990,11 @@ load_pub_content(Dir, Path, Bin) ->
     case noisegate_curves:parse_authorized_file_name(filename:basename(Path)) of
         {ok, PrefixCurve, _Name} ->
             case parse_pub_file(Bin) of
-                {ok, LineCurve, Name, Key, Comment} when LineCurve =:= PrefixCurve ->
+                {ok, LineCurve, Key, Name, Comment} when LineCurve =:= PrefixCurve ->
                     [{entry, #{name => Name, key => Key, curve => LineCurve,
                                fingerprint => binary_to_list(fingerprint(Key)),
                                comment => Comment, file => Path, dir => Dir}}];
-                {ok, LineCurve, _N, _K, _C} ->
+                {ok, LineCurve, _K, _N, _C} ->
                     [skip(Path, {curve_prefix_mismatch, PrefixCurve, LineCurve},
                           io_lib:format("curve prefix ~ts does not match the curve in the "
                                         "entry line ~ts, regenerate or rename the key",
@@ -1016,7 +1019,8 @@ skip(Path, Reason, Msg) ->
     warn(Path, Msg),
     {skip, #{file => Path, reason => Reason}}.
 
-%% Parses a key file: one entry line `name curve base64key [comment]'.
+%% Parses a key file: one entry line
+%% `noisegate-<curve> <base64key> <name> [comment]'.
 parse_pub_file(Bin) ->
     Lines = [L || L <- binary:split(Bin, <<"\n">>, [global]), not blank(L)],
     case Lines of
@@ -1036,28 +1040,28 @@ parse_pub_file(Bin) ->
 parse_entry(Line) ->
     parse_entry_fields(fields(Line)).
 
-parse_entry_fields([Name, Token, B64 | Comment]) ->
+parse_entry_fields([<<"noisegate-", Token/binary>>, B64, Name | Comment]) ->
     maybe
-        {ok, Curve} ?= entry_curve(Name, Token),
+        {ok, Curve} ?= entry_curve(Token, Name),
         {ok, Key} ?= entry_key(Curve, B64),
-        {ok, Curve, Name, Key, iolist_to_binary(lists:join(<<" ">>, Comment))}
+        {ok, Curve, Key, Name, iolist_to_binary(lists:join(<<" ">>, Comment))}
     else
         {error, _} = Error -> Error
     end;
 parse_entry_fields(_) ->
-    {error, missing_fields}.
+    {error, wrong_key_format}.
 
-entry_curve(Name, Token) ->
-    case valid_node_name(Name) of
-        false ->
-            {error, invalid_name};
-        true ->
-            case noisegate_curves:from_token(binary_to_list(Token)) of
-                {ok, Curve} ->
+entry_curve(Token, Name) ->
+    case noisegate_curves:from_token(binary_to_list(Token)) of
+        {ok, Curve} ->
+            case valid_node_name(Name) of
+                true ->
                     {ok, Curve};
-                error ->
-                    {error, {unknown_curve, Token}}
-            end
+                false ->
+                    {error, invalid_name}
+            end;
+        error ->
+            {error, {unknown_curve, Token}}
     end.
 
 entry_key(Curve, B64) ->
