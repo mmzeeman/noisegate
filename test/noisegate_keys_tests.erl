@@ -154,6 +154,7 @@ identity_test_() ->
           %% A stale symlink pointing outside the key directory.
           Victim = filename:join(B, "victim.txt"),
           ok = file:write_file(Victim, <<"do not touch">>),
+          ok = file:delete(Path),
           ok = file:make_symlink(Victim, Path),
           {Pub2, Sec2} = new_pair(dh25519),
           ok = file:delete(filename:join(Dir, "id_noise")),
