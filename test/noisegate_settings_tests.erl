@@ -72,7 +72,7 @@ optfile_selection_test_() ->
       fun() ->
           with_env("NOISEGATE_OPTFILE", "", fun() ->
               {ok, Settings} = noisegate_settings:parse(),
-              ?assertEqual(aesgcm_sha512, maps:get(suite, Settings))
+              ?assertEqual(aesgcm_sha512_448, maps:get(suite, Settings))
           end)
       end}].
 

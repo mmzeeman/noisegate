@@ -137,8 +137,8 @@ identity_test_() ->
           {ok, Content} = file:read_file(Path),
           ?assertMatch([<<"noisegate-secret 448 ", _B64/binary>>, <<>>],
                        binary:split(Content, <<"\n">>, [global])),
-          %% `noisegate-secret 448 ' (20) + 56-byte secret in base64 (76) + \n.
-          ?assertEqual(97, byte_size(Content)),
+          %% `noisegate-secret 448 ' (21) + 56-byte secret in base64 (76) + \n.
+          ?assertEqual(98, byte_size(Content)),
           {ok, dh448, Secret} = decode_stored(Path),
           ?assertEqual(56, byte_size(Secret)),
           PubPath = filename:join(Dir, "448_a@h.pub"),
@@ -249,7 +249,8 @@ identity_test_() ->
           {ok, _} = noisegate_keys:load_or_generate(<<"a@h">>, O),
           Path = filename:join(maps:get(dir, O), "id_noise"),
           ?assertEqual({error, {curve_mismatch, Path, dh25519, dh448}},
-                       noisegate_keys:load_or_generate(<<"a@h">>, O#{suite => aesgcm_sha512_448}))
+                       noisegate_keys:load_or_generate(<<"a@h">>,
+                                                       maps:without([curve], O)#{suite => aesgcm_sha512_448}))
       end) end},
      {"identity keys for every curve round-trip through their line",
       {timeout, 60, fun() -> with_dir(fun(B) ->
@@ -427,7 +428,9 @@ check_peer_test_() ->
           ?assertEqual(allowed, noisegate_keys:check_peer(<<"a@h">>, KP384, OP384)),
           ?assertEqual(denied, noisegate_keys:check_peer(<<"a@h">>, K25519, OP384)),
           ?assertEqual(denied, noisegate_keys:check_peer(<<"a@h">>, KP521, OP384)),
-          OP521 = O#{suite => aesgcm_sha512_p521},
+          %% The suite decides the curve here; the pinned `curve' opt of O
+          %% must not override it.
+          OP521 = maps:without([curve], O)#{suite => aesgcm_sha512_p521},
           ?assertEqual(allowed, noisegate_keys:check_peer(<<"a@h">>, KP521, OP521)),
           ?assertEqual(denied, noisegate_keys:check_peer(<<"a@h">>, KP384, OP521))
       end) end},
@@ -549,7 +552,8 @@ check_peer_test_() ->
           K1 = new_pub(), K2 = new_pub(),
           write_auth(D1, "a.pub", <<"a@h">>, K1),
           write_auth(D2, "b.pub", <<"b@h">>, K2),
-          O = #{authorized_dirs => D1 ++ ":" ++ D2, node_name => <<"me@h">>},
+          O = #{authorized_dirs => D1 ++ ":" ++ D2, node_name => <<"me@h">>,
+                curve => dh25519},
           ?assertEqual(allowed, noisegate_keys:check_peer(<<"a@h">>, K1, O)),
           ?assertEqual(allowed, noisegate_keys:check_peer(<<"b@h">>, K2, O)),
           ?assertEqual(denied, noisegate_keys:check_peer(<<"b@h">>, K1, O))
@@ -559,7 +563,7 @@ add_remove_test_() ->
     [{"add_peer is idempotent; remove_peer revokes",
       fun() -> with_dir(fun(B) ->
           Dir = filename:join(B, "new_auth"),
-          O = #{authorized_dirs => [Dir], node_name => <<"me@h">>},
+          O = #{authorized_dirs => [Dir], node_name => <<"me@h">>, curve => dh25519},
           K = new_pub(),
           {ok, P} = noisegate_keys:add_peer(<<"a@h">>, K, O),
           ?assertEqual({ok, P}, noisegate_keys:add_peer(<<"a@h">>, K, O)),
@@ -597,7 +601,7 @@ add_remove_test_() ->
      {"keys that do not fit the curve are rejected",
       fun() -> with_dir(fun(B) ->
           Dir = filename:join(B, "auth"),
-          O = #{authorized_dirs => [Dir], node_name => <<"me@h">>},
+          O = #{authorized_dirs => [Dir], node_name => <<"me@h">>, curve => dh25519},
           {K448, _} = new_pair(dh448),
           {KP384, _} = new_pair(dhp384),
           ?assertEqual({error, invalid_key}, noisegate_keys:add_peer(<<"a@h">>, K448, O)),
@@ -608,7 +612,7 @@ add_remove_test_() ->
      {"concurrent add_peer for different peers",
       fun() -> with_dir(fun(B) ->
           Dir = filename:join(B, "auth"),
-          O = #{authorized_dirs => [Dir], node_name => <<"me@h">>},
+          O = #{authorized_dirs => [Dir], node_name => <<"me@h">>, curve => dh25519},
           Me = self(),
           Peers = [{iolist_to_binary(["p", integer_to_list(I), "@h"]), new_pub()}
                    || I <- lists:seq(1, 20)],
@@ -622,7 +626,7 @@ add_remove_test_() ->
      {"add_peer validates input",
       fun() -> with_dir(fun(B) ->
           Dir = filename:join(B, "auth"),
-          O = #{authorized_dirs => [Dir], node_name => <<"me@h">>},
+          O = #{authorized_dirs => [Dir], node_name => <<"me@h">>, curve => dh25519},
           ?assertEqual({error, invalid_name}, noisegate_keys:add_peer(<<"../a@h">>, new_pub(), O)),
           ?assertEqual({error, invalid_name}, noisegate_keys:add_peer(<<>>, new_pub(), O)),
           ?assertEqual({error, invalid_key}, noisegate_keys:add_peer(<<"a@h">>, <<1, 2, 3>>, O)),
@@ -907,7 +911,7 @@ static_authorized_keys_test_() ->
      {"add_peer needs a directory, remove_peer finds nothing",
       fun() ->
           O = #{authorized_keys => [{dh25519, base64:encode(new_pub()), "a@h"}],
-                node_name => <<"me@h">>},
+                node_name => <<"me@h">>, curve => dh25519},
           ?assertEqual({error, no_authorized_dir},
                        noisegate_keys:add_peer(<<"b@h">>, new_pub(), O)),
           ?assertEqual({error, not_found},
