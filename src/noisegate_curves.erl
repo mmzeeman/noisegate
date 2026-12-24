@@ -1,6 +1,6 @@
 %% @author Maas-Maarten Zeeman <mmzeeman@xs4all.nl>
 %% @copyright 2026 Maas-Maarten Zeeman
-%% @doc Curve tokens, key file format and authorized-key naming.
+%% @doc Key type tokens, key file format and authorized-key naming.
 %% @end
 
 %% Copyright 2026 Maas-Maarten Zeeman <mmzeeman@xs4all.nl>
@@ -19,15 +19,16 @@
 
 -module(noisegate_curves).
 
-%% Single source of the curve tokens used in Noise protocol names, key file
+%% Single source of the key type tokens used in Noise protocol names, key file
 %% headers and authorized-key file name prefixes, of the versioned key file
-%% format, and of the `<Curve>_<Name>.pub' authorized-key naming. Key
+%% format, and of the `<token>_<Name>.pub' authorized-key naming. Key
 %% generation, key loading and authorization all go through this module; the
 %% token strings are not duplicated anywhere else.
 %%
-%% The curves `448', `P384', `P521', `BP384' and `BP512' are not standard Noise
-%% DH functions; they are herrie-specific extensions mapped onto OTP `crypto'
-%% curves (see `herrie_crypto:ecdh_curve/1').
+%% The key types are classic DH (`dh448', `dhp384') and hybrid DH+KEM
+%% (`{hybrid, dh448, mlkem1024}', `{hybrid, dhp384, mlkem1024}'). The hybrid
+%% types need OTP 28.1+ with OpenSSL 3.5+ for ML-KEM; detect with
+%% `herrie_kem:supported()'.
 
 -export([
     curves/0,
@@ -37,8 +38,11 @@
     supported/1,
     dhlen/1,
     dhpklen/1,
+    pubkey_len/1,
+    seckey_len/1,
     crypto_curve/1,
     valid_pubkey/2,
+    is_hybrid/1,
 
     authorized_file_name/2,
     parse_authorized_file_name/1,
@@ -47,109 +51,128 @@
 
 -export_type([curve/0]).
 
--type curve() :: dh25519 | dh448 | dhp384 | dhp521 | dhbp384 | dhbp512.
+-type curve() :: dh448 | dhp384 | {hybrid, dh448, mlkem1024} | {hybrid, dhp384, mlkem1024}.
 
 -define(SEPARATOR, "_").
 
-%% The default curve for key generation; the curve of the default suite
+%% The default key type for key generation; the type of the default suite
 %% (`aesgcm_sha512_448').
 -define(DEFAULT_CURVE, dh448).
 
-%% The curve new keys get when no `curve' or `suite' is configured.
+%% The key type new keys get when no `curve' or `suite' is configured.
 -spec default() -> curve().
 default() ->
     ?DEFAULT_CURVE.
 
 -spec curves() -> [curve()].
 curves() ->
-    [dh25519, dh448, dhp384, dhp521, dhbp384, dhbp512].
+    [dh448, dhp384, {hybrid, dh448, mlkem1024}, {hybrid, dhp384, mlkem1024}].
 
-%% The token used in the Noise protocol name (`Noise_XX_<Token>_...'), in the
-%% key file header and as the prefix of authorized-key file names.
+%% The token used in the Noise protocol name, in the key file header and as
+%% the prefix of authorized-key file names.
 -spec token(curve()) -> string().
-token(dh25519) -> "25519";
 token(dh448) -> "448";
 token(dhp384) -> "P384";
-token(dhp521) -> "P521";
-token(dhbp384) -> "BP384";
-token(dhbp512) -> "BP512".
+token({hybrid, dh448, mlkem1024}) -> "448+MLKEM1024";
+token({hybrid, dhp384, mlkem1024}) -> "P384+MLKEM1024".
 
 -spec from_token(string()) -> {ok, curve()} | error.
-from_token("25519") -> {ok, dh25519};
 from_token("448") -> {ok, dh448};
 from_token("P384") -> {ok, dhp384};
-from_token("P521") -> {ok, dhp521};
-from_token("BP384") -> {ok, dhbp384};
-from_token("BP512") -> {ok, dhbp512};
+from_token("448+MLKEM1024") -> {ok, {hybrid, dh448, mlkem1024}};
+from_token("P384+MLKEM1024") -> {ok, {hybrid, dhp384, mlkem1024}};
 from_token(_) -> error.
 
 -spec supported(curve()) -> boolean().
 supported(Curve) ->
     lists:member(Curve, curves()).
 
+%% Whether this key type uses a KEM component.
+-spec is_hybrid(curve()) -> boolean().
+is_hybrid({hybrid, _, _}) -> true;
+is_hybrid(_) -> false.
+
 %% Key sizes and curve parameters are delegated to `herrie_crypto', which maps
-%% every curve onto the OTP `crypto' implementation (see
-%% `herrie_crypto:ecdh_curve/1').
+%% every DH curve onto the OTP `crypto' implementation.
 
 -spec dhlen(curve()) -> pos_integer().
+dhlen({hybrid, DH, _KEM}) -> herrie_crypto:dhlen(DH);
 dhlen(Curve) ->
     herrie_crypto:dhlen(Curve).
 
-%% Length of an encoded public key on the wire and in key files. For `25519'
-%% and `448' this equals `dhlen/1'; the P and BP curves use uncompressed
-%% points.
+%% Length of the DH public key part on the wire and in key files.
 -spec dhpklen(curve()) -> pos_integer().
+dhpklen({hybrid, DH, _KEM}) -> herrie_crypto:dhpklen(DH);
 dhpklen(Curve) ->
     herrie_crypto:dhpklen(Curve).
 
+%% Total public key length: DH public key plus KEM public key for hybrid types.
+-spec pubkey_len(curve()) -> pos_integer().
+pubkey_len({hybrid, DH, mlkem1024}) ->
+    herrie_crypto:dhpklen(DH) + 1568;
+pubkey_len(Curve) ->
+    dhpklen(Curve).
+
+%% Total secret key length: DH secret plus KEM secret for hybrid types.
+%% An ML-KEM-1024 secret key is 3168 bytes in FIPS 203 form.
+-spec seckey_len(curve()) -> pos_integer().
+seckey_len({hybrid, DH, mlkem1024}) ->
+    herrie_crypto:dhlen(DH) + 3168;
+seckey_len(Curve) ->
+    dhlen(Curve).
+
 -spec crypto_curve(curve()) -> crypto:ec_named_curve().
+crypto_curve({hybrid, DH, _KEM}) ->
+    herrie_crypto:ecdh_curve(DH);
 crypto_curve(Curve) ->
     herrie_crypto:ecdh_curve(Curve).
 
-%% Public keys of the P and BP curves are uncompressed points: exactly
-%% `dhpklen' bytes, starting with `0x04'. Secret keys are `dhlen' bytes.
+%% Public keys of the P curve are uncompressed points: exactly `dhpklen'
+%% bytes, starting with `0x04'. Secret keys are `dhlen' bytes.
 -spec valid_pubkey(curve(), binary()) -> boolean().
 
+valid_pubkey({hybrid, DH, _KEM}, Pub) ->
+    Dhlen = herrie_crypto:dhpklen(DH),
+    case byte_size(Pub) =:= Dhlen + 1568 of
+        false ->
+            false;
+        true ->
+            <<DHPub:Dhlen/binary, _KEMPub:1568/binary>> = Pub,
+            valid_dh_pubkey(DH, DHPub)
+    end;
 valid_pubkey(Curve, Pub) when is_binary(Pub) ->
     case byte_size(Pub) =:= dhpklen(Curve) of
         false ->
             false;
         true ->
-            case point_curve(Curve) of
-                true -> binary:first(Pub) =:= 4;
-                false -> true
-            end
+            valid_dh_pubkey(Curve, Pub)
     end.
 
-point_curve(dhbp384) -> true;
-point_curve(dhbp512) -> true;
-point_curve(dhp384) -> true;
-point_curve(dhp521) -> true;
-point_curve(_) -> false.
-
-%%
-%% Key file format
-%%
+valid_dh_pubkey(dhp384, Pub) ->
+    binary:first(Pub) =:= 4;
+valid_dh_pubkey(_, _Pub) ->
+    true.
 
 %%
 %% Authorized-key file names
 %%
 
-%% The separator between the curve prefix and the key's own name.
+%% The separator between the key type prefix and the key's own name.
 -spec prefix_separator() -> string().
 prefix_separator() ->
     ?SEPARATOR.
 
-%% `<Curve>_<Name>.pub', for example `P384_alice.pub' or `BP512_my_node_1.pub'.
-%% The prefix comes from the curve of the key, never from user input.
+%% `<token>_<Name>.pub', for example `P384_alice.pub' or
+%% `448+MLKEM1024_my_node_1.pub'. The prefix comes from the key type, never
+%% from user input.
 -spec authorized_file_name(curve(), binary() | string()) -> string().
 authorized_file_name(Curve, Name) ->
     token(Curve) ++ ?SEPARATOR ++ to_list(Name) ++ ".pub".
 
 %% Parses an authorized-key file name (the base name, with or without the
-%% `.pub' extension). Returns the curve of the prefix and the key's own name.
-%% The prefix must be a curve token followed by the separator; anything else
-%% is rejected.
+%% `.pub' extension). Returns the key type of the prefix and the key's own
+%% name. The prefix must be a key type token followed by the separator;
+%% anything else is rejected.
 -spec parse_authorized_file_name(string() | binary()) ->
           {ok, curve(), binary()} |
           {error, missing_prefix | unknown_curve | bad_prefix}.
