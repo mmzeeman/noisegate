@@ -65,7 +65,13 @@ carrier_values(File) ->
                30000, "a positive integer"},
               {max_pending,
                file_value("max_pending", File, "64"),
-               64, "a positive integer"}],
+               64, "a positive integer"},
+              {clock_skew_ms,
+               file_value("clock_skew_ms", File, "120000"),
+               120000, "a positive integer"},
+              {replay_cache_max,
+               file_value("replay_cache_max", File, "10000"),
+               10000, "a positive integer"}],
     maybe
         {ok, Parsed} ?= parse_positive_values(Values, #{}),
         {ok, Suite} ?= parse_suite(file_value("suite", File, "aesgcm_sha512_448")),
@@ -79,6 +85,8 @@ carrier_values(File) ->
                hs_opts => HsOpts,
                key_options => KeyOptions,
                max_pending => maps:get(max_pending, Parsed),
+               clock_skew_ms => maps:get(clock_skew_ms, Parsed),
+               replay_cache_max => maps:get(replay_cache_max, Parsed),
                send_timeout_ms =>
                    maps:get(send_timeout_ms, Parsed)}}
     else
@@ -137,7 +145,9 @@ option_atom("handshake_timeout_ms") -> handshake_timeout_ms;
 option_atom("suite") -> suite;
 option_atom("accept_suites") -> accept_suites;
 option_atom("max_pending") -> max_pending;
-option_atom("send_timeout_ms") -> send_timeout_ms.
+option_atom("send_timeout_ms") -> send_timeout_ms;
+option_atom("clock_skew_ms") -> clock_skew_ms;
+option_atom("replay_cache_max") -> replay_cache_max.
 
 file_value(Key, File, Default) ->
     maps:get(Key, File, Default).

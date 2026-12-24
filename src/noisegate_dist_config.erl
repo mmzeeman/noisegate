@@ -29,7 +29,8 @@
     connection_settings/0,
     key_info/0,
     node_name/0,
-    limit_handle/0
+    limit_handle/0,
+    replay_handle/0
 ]).
 
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2, code_change/3]).
@@ -47,10 +48,12 @@ load_settings() ->
     case noisegate_settings:parse() of
         {ok, Parsed} ->
             LimitHandle = noisegate_limit:new(maps:get(max_pending, Parsed)),
+            ReplayHandle = noisegate_replay,
             Values = maps:merge(maps:without([key_options, hs_opts], Parsed),
                                 maps:get(hs_opts, Parsed)),
             Published = maps:merge(Values, maps:get(key_options, Parsed)),
-            true = ets:insert(?TABLE, [{limit_handle, LimitHandle} |
+            true = ets:insert(?TABLE, [{limit_handle, LimitHandle},
+                                       {replay_handle, ReplayHandle} |
                                        maps:to_list(Published)]),
             ok;
         {error, Reason} ->
@@ -72,7 +75,8 @@ connection_settings() ->
     BaseKeys = [node_name, fingerprint, send_timeout_ms,
                 sender_policy, receiver_policy],
     HandshakeKeys = [handshake_timeout_ms, send_timeout_ms, max_pending, suite,
-                     accept_suites, own_name, node_name, limit_handle],
+                     accept_suites, own_name, node_name, limit_handle,
+                     clock_skew_ms, replay_cache_max, replay_handle],
     case setting_values(lists:usort(BaseKeys ++ HandshakeKeys)) of
         {ok, Values} ->
             case optional_setting_values([dir, generate, authorized_dirs,
@@ -96,6 +100,9 @@ node_name() ->
 
 limit_handle() ->
     table_value(limit_handle).
+
+replay_handle() ->
+    table_value(replay_handle).
 
 init([]) ->
     %% Sensitive limits tracing and process_info exposure, but does not hide

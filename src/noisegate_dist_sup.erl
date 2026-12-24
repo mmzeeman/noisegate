@@ -16,6 +16,7 @@ start_link() ->
 
 init([]) ->
     _ = noisegate_dist_config:create_config_table(),
+    _ = noisegate_replay:create_table(),
     case noisegate_dist_config:load_settings() of
         ok ->
             child_specs();
