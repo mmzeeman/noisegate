@@ -368,7 +368,7 @@ respond_handshake_1(Socket, HelloHeader, Nonce, EncTimestamp, Msg1,
                                     allowed ->
                                         respond_send_msg2(Socket, OwnName, Suite,
                                                           State1, Opts, Deadline,
-                                                          Mac1, Timestamp);
+                                                          Mac1, Timestamp, RemoteName);
                                     Reason ->
                                         release_replay(Opts, Mac1),
                                         log_peer_rejection(RemoteName, RemoteKey, Curve, Reason),
@@ -399,13 +399,13 @@ release_replay(Opts, Mac1) ->
     Handle = maps:get(replay_handle, Opts, undefined),
     noisegate_replay:release(Handle, Mac1).
 
-respond_send_msg2(Socket, OwnName, Suite, State1, Opts, Deadline, Mac1, Timestamp) ->
+respond_send_msg2(Socket, OwnName, Suite, State1, Opts, Deadline, Mac1, Timestamp, RemoteName) ->
     case herrie:step_handshake(State1, {send, <<>>}) of
         {ok, send, Msg2, State2} ->
             case gen_tcp:send(Socket, noisegate_protocol:reply_ok(Msg2)) of
                 ok ->
                     respond_flight3(Socket, Suite, State2, Opts, Deadline,
-                                    Mac1, Timestamp);
+                                    Mac1, Timestamp, RemoteName);
                 {error, Reason} ->
                     release_replay(Opts, Mac1),
                     {error, Reason}
@@ -415,7 +415,7 @@ respond_send_msg2(Socket, OwnName, Suite, State1, Opts, Deadline, Mac1, Timestam
             {error, handshake_failed}
     end.
 
-respond_flight3(Socket, Suite, State2, Opts, Deadline, Mac1, Timestamp) ->
+respond_flight3(Socket, Suite, State2, Opts, Deadline, Mac1, Timestamp, RemoteName) ->
     %% Read the 18-byte confirmation frame from the initiator.
     case read_exact(Socket, 18, Deadline) of
         {ok, <<16:16, Tag:16/binary>>} ->
@@ -428,7 +428,6 @@ respond_flight3(Socket, Suite, State2, Opts, Deadline, Mac1, Timestamp) ->
                     case herrie_cipher_state:decrypt_with_ad(RecvCS, ?CONFIRM_AD, Tag) of
                         {ok, _CS1, <<>>} ->
                             RemoteKey = remote_public_key(State2),
-                            RemoteName = remote_name(State2),
                             {ok, result(Split, RemoteName, RemoteKey, Suite)};
                         _ ->
                             release_replay(Opts, Mac1),
@@ -478,12 +477,6 @@ handshake_state(Suite, Prologue, Keys, Role, ResponderPub) ->
 
 remote_public_key(State) ->
     herrie_keypair:pubkey(herrie_hs_state:remote_keys(State)).
-
-remote_name(State) ->
-    %% The remote name is not stored in the herrie state; it was decoded from
-    %% the payload. We need to thread it through. For now, return undefined.
-    %% This is a placeholder - the caller should pass the name explicitly.
-    undefined.
 
 result(#{tx := Send, rx := Recv}, RemoteName, RemoteKey, Suite) ->
     #{send => Send,
