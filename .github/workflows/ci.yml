@@ -25,6 +25,8 @@ jobs:
     runs-on: ubuntu-latest
     container:
       image: erlang:28.1
+    env:
+      NOISEGATE_REQUIRE_MLKEM: "1"
     steps:
       - uses: actions/checkout@v4
       - name: Verify ML-KEM support
@@ -33,5 +35,3 @@ jobs:
       - run: rebar3 eunit
       - run: rebar3 ct
       - run: rebar3 dialyzer
-      env:
-        NOISEGATE_REQUIRE_MLKEM: "1"
