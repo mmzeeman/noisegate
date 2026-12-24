@@ -23,12 +23,14 @@ jobs:
 
   test-mlkem:
     runs-on: ubuntu-latest
-    container:
-      image: erlang:28.1
     env:
       NOISEGATE_REQUIRE_MLKEM: "1"
     steps:
       - uses: actions/checkout@v4
+      - uses: erlef/setup-beam@v1
+        with:
+          otp-version: "28"
+          rebar3-version: "3"
       - name: Verify ML-KEM support
         run: |
           erl -noshell -eval 'case crypto:supports(kems) of [] -> halt(1); Kems -> io:format("KEMs: ~p~n", [Kems]) end, halt().'
