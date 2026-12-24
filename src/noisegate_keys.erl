@@ -435,9 +435,12 @@ run_keygen(Keygen, Curve) ->
         _:_ -> {error, keygen_failed}
     end.
 
-%% For a hybrid key pair, `herrie_keypair:seckey/1' returns only the DH
-%% secret. The KEM secret is obtained from the KEM part.
-full_seckey({hybrid, _DH, _KEM} = Type, KeyPair) ->
+%% HERRIE-1.2.1-TODO: Once herrie 1.2.1 is released, `herrie_keypair:seckey/1'
+%% will return the full secret `<<DHSec, KEMSec>>' for hybrid key pairs
+%% (matching the wire/storage format). At that point, simplify this to:
+%%   full_seckey(_Type, KeyPair) -> herrie_keypair:seckey(KeyPair).
+%% For now we work around the limitation by extracting both parts manually.
+full_seckey({hybrid, _DH, _KEM} = _Type, KeyPair) ->
     DhSec = herrie_keypair:seckey(herrie_keypair:dh_part(KeyPair)),
     KemSec = herrie_keypair:seckey(herrie_keypair:kem_part(KeyPair)),
     <<DhSec/binary, KemSec/binary>>;
@@ -455,6 +458,11 @@ key_info(Curve, Secret, Generated) ->
 %% Derive the public key from the secret. For hybrid keys the secret is
 %% `DHSec || KEMSec'; the KEM public key is embedded in the FIPS 203 secret
 %% key (ML-KEM-1024: bytes 1536..1568).
+%%
+%% HERRIE-1.2.1-TODO: Once herrie 1.2.1 is released, `herrie_keypair:pubkey/1'
+%% on a key pair created via `herrie_keypair:new/3' with the full secret may
+%% be sufficient. Verify whether the KEM public key extraction from the FIPS
+%% 203 form can be simplified. For now we extract it manually.
 public_from_secret({hybrid, DH, mlkem1024} = Type, Secret) ->
     DhLen = herrie_crypto:dhlen(DH),
     <<DhSec:DhLen/binary, KemSec/binary>> = Secret,
