@@ -224,14 +224,14 @@ identity_test_() ->
               [{<<"noisegate-secret FOO ", (base64:encode(crypto:strong_rand_bytes(32)))/binary, "\n">>,
                 {unknown_curve, Path, <<"FOO">>}},
                {<<"noisegate-secret 448 ", (base64:encode(crypto:strong_rand_bytes(31)))/binary, "\n">>,
-                {bad_key_length, Path, dh448, 32}},
+                {bad_key_length, Path, dh448, 56}},
                {<<"noisegate-secret 448 !!!notbase64!!!\n">>, {bad_key, Path}},
                {<<"noisegate-secret 448\n">>, {wrong_key_format, Path}},
-               {<<"noisegate-448 ", (base64:encode(crypto:strong_rand_bytes(32)))/binary,
+               {<<"noisegate-448 ", (base64:encode(crypto:strong_rand_bytes(56)))/binary,
                   " a@h\n">>,
                 {wrong_key_format, Path}},
-               {<<"noisegate-secret 448 ", (base64:encode(crypto:strong_rand_bytes(32)))/binary, "\n"
-                  "noisegate-secret 448 ", (base64:encode(crypto:strong_rand_bytes(32)))/binary, "\n">>,
+               {<<"noisegate-secret 448 ", (base64:encode(crypto:strong_rand_bytes(56)))/binary, "\n"
+                  "noisegate-secret 448 ", (base64:encode(crypto:strong_rand_bytes(56)))/binary, "\n">>,
                 {wrong_key_format, Path}}],
           lists:foreach(fun({Content, Expected}) ->
               ok = file:write_file(Path, Content),
@@ -279,7 +279,7 @@ identity_test_() ->
       end) end},
      {"keygen option honored",
       fun() -> with_dir(fun(B) ->
-          Sec = crypto:strong_rand_bytes(32),
+          Sec = crypto:strong_rand_bytes(56),
           O = (keyopts(B))#{keygen => fun() -> {<<>>, Sec} end},
           {ok, Info} = noisegate_keys:load_or_generate(<<"a@h">>, O),
           ?assertEqual(Sec, noisegate_keys:secret(Info)),
@@ -321,12 +321,12 @@ identity_test_() ->
           {ok, _} = noisegate_keys:load_or_generate(<<"a@h">>, O#{keygen => Check}),
           ?assertEqual([], dotfiles(Dir)),
           {ok, #file_info{size = Size}} = file:read_file_info(filename:join(Dir, "id_noise")),
-          %% `noisegate-secret 448 ` (23) + base64 of 32 bytes (44) + `\n`
-          ?assertEqual(68, Size)
+          %% `noisegate-secret 448 ` (21) + base64 of 56 bytes (76) + `\n`
+          ?assertEqual(98, Size)
       end) end},
      {"secret never logged",
       fun() -> with_dir(fun(B) ->
-          Sec = crypto:strong_rand_bytes(32),
+          Sec = crypto:strong_rand_bytes(56),
           O = (keyopts(B))#{keygen => fun() -> {<<>>, Sec} end},
           {_, Logs} = with_log(fun() ->
               {ok, _} = noisegate_keys:load_or_generate(<<"a@h">>, O),
@@ -492,13 +492,13 @@ check_peer_test_() ->
           ?assertEqual(unknown_name, R),
           ?assert(lists:any(fun(M) -> string:find(M, "symlink refused") =/= nomatch end, Logs))
       end) end},
-     {"file of exactly 4096 bytes is accepted",
+     {"file of exactly 8192 bytes is accepted",
       fun() -> with_dir(fun(B) ->
           {Dir, O} = auth_opts(B),
           K = new_pub(),
           Line = iolist_to_binary(auth_content(<<"a@h">>, K)),
-          Pad = binary:copy(<<"x">>, 4096 - byte_size(Line) - 1),
-          write_pub(Dir, "25519_a.pub", <<(binary:part(Line, 0, byte_size(Line) - 1))/binary, " ",
+          Pad = binary:copy(<<"x">>, 8192 - byte_size(Line) - 1),
+          write_pub(Dir, "448_a.pub", <<(binary:part(Line, 0, byte_size(Line) - 1))/binary, " ",
                                           Pad/binary>>),
           ?assertEqual(allowed, noisegate_keys:check_peer(<<"a@h">>, K, O))
       end) end},
