@@ -37,7 +37,7 @@ mode(Path) ->
 contains(Bin, Part) -> binary:match(Bin, unicode:characters_to_binary(Part)) =/= nomatch.
 
 new_pub() ->
-    {Pub, _} = crypto:generate_key(ecdh, x25519),
+    {Pub, _} = crypto:generate_key(ecdh, x448),
     Pub.
 
 new_pub448() ->
@@ -56,7 +56,7 @@ node_dirs(B, Name) ->
 %% 25519 is pinned: the fixtures generate 25519 keys (the default curve is
 %% 448; guests_tests covers the default via the init output assertions).
 keys_opts(K, A) -> #{dir => K, authorized_dirs => [A], node_name => <<"x@h">>,
-                     curve => dh25519}.
+                     curve => dh448}.
 
 dir_count(Dir) ->
     {ok, L} = file:list_dir(Dir),
@@ -134,13 +134,13 @@ add_test_() ->
       fun() -> with_dir(fun(B) ->
           {K, A, G} = node_dirs(B, "b"),
           [P1, P2, P3] = [new_pub() || _ <- [1, 2, 3]],
-          {0, Out, <<>>} = add(["p1@h", b64(P1), "--curve", "25519", "--comment", "first one"], G),
+          {0, Out, <<>>} = add(["p1@h", b64(P1), "--curve", "448", "--comment", "first one"], G),
           ?assert(contains(Out, "added")),
           ?assert(contains(Out, fp(P1))),
-          {0, Out2, _} = add(["--line", "noisegate-25519 " ++ b64(P2) ++ " p2@h some comment"], G),
+          {0, Out2, _} = add(["--line", "noisegate-448 " ++ b64(P2) ++ " p2@h some comment"], G),
           ?assert(contains(Out2, fp(P2))),
           {0, Out4, _} = run(["add", "-" | G],
-                             #{stdin => <<"\n# fingerprint x\nnoisegate-25519 ", (base64:encode(P3))/binary, " p3@h\n\n">>}),
+                             #{stdin => <<"\n# fingerprint x\nnoisegate-448 ", (base64:encode(P3))/binary, " p3@h\n\n">>}),
           ?assert(contains(Out4, fp(P3))),
           O = keys_opts(K, A),
           [?assertEqual(allowed, noisegate_keys:check_peer(N, P, O))
@@ -158,7 +158,7 @@ add_test_() ->
           ?assertMatch({2, <<>>, _}, add(["a@h", "!!!notbase64"], G)),
           ?assertMatch({2, <<>>, _}, add(["a@h", b64(<<1, 2, 3>>)], G)),
           ?assertMatch({2, <<>>, _}, add(["a@h", b64(crypto:strong_rand_bytes(33))], G)),
-          ?assertMatch({2, <<>>, _}, add(["a@h", Good, "--curve", "25519", "--comment", "x\ny"], G)),
+          ?assertMatch({2, <<>>, _}, add(["a@h", Good, "--curve", "448", "--comment", "x\ny"], G)),
           ?assertMatch({2, <<>>, _}, add(["a@h"], G)),
           ?assertMatch({2, <<>>, _}, add(["a@h", Good, "extra"], G)),
           ?assertNot(filelib:is_dir(A))
@@ -167,8 +167,8 @@ add_test_() ->
       fun() -> with_dir(fun(B) ->
           {_K, A, G} = node_dirs(B, "b"),
           Key = new_pub(),
-          {0, _, _} = add(["a@h", b64(Key), "--curve", "25519"], G),
-          {0, Out, <<>>} = add(["a@h", b64(Key), "--curve", "25519", "--comment", "changed"], G),
+          {0, _, _} = add(["a@h", b64(Key), "--curve", "448"], G),
+          {0, Out, <<>>} = add(["a@h", b64(Key), "--curve", "448", "--comment", "changed"], G),
           ?assert(contains(Out, "already present")),
           ?assert(contains(Out, fp(Key))),
           ?assertEqual(1, dir_count(A))
@@ -177,20 +177,20 @@ add_test_() ->
       fun() -> with_dir(fun(B) ->
           {_K, A, G} = node_dirs(B, "b"),
           Key = new_pub(),
-          {4, <<>>, Err} = add(["a@h", b64(Key), "--curve", "25519",
+          {4, <<>>, Err} = add(["a@h", b64(Key), "--curve", "448",
                                 "--fingerprint", fp(new_pub())], G),
           ?assert(contains(Err, fp(Key))),
           ?assertNot(filelib:is_dir(A)),
-          {0, _, _} = add(["a@h", b64(Key), "--curve", "25519", "--fingerprint", fp(Key)], G),
+          {0, _, _} = add(["a@h", b64(Key), "--curve", "448", "--fingerprint", fp(Key)], G),
           Bare = lists:nthtail(7, fp(Key)),
-          {0, _, _} = add(["a@h", b64(Key), "--curve", "25519", "--fingerprint", Bare], G),
-          {0, _, _} = add(["a@h", b64(Key), "--curve", "25519", "--fingerprint=" ++ fp(Key)], G),
+          {0, _, _} = add(["a@h", b64(Key), "--curve", "448", "--fingerprint", Bare], G),
+          {0, _, _} = add(["a@h", b64(Key), "--curve", "448", "--fingerprint=" ++ fp(Key)], G),
           ?assertEqual(1, dir_count(A))
       end) end},
      {"stdin with two lines -> usage error, nothing written",
       fun() -> with_dir(fun(B) ->
           {_K, A, G} = node_dirs(B, "b"),
-          L = fun(N) -> ["noisegate-25519 ", b64(new_pub()), " p", N, "@h\n"] end,
+          L = fun(N) -> ["noisegate-448 ", b64(new_pub()), " p", N, "@h\n"] end,
           Stdin = unicode:characters_to_binary([L("1"), L("2")]),
           ?assertMatch({2, <<>>, _}, run(["add", "-" | G], #{stdin => Stdin})),
           ?assertMatch({2, <<>>, _}, run(["add", "-" | G], #{stdin => <<"\n">>})),
@@ -200,7 +200,7 @@ add_test_() ->
       fun() -> with_dir(fun(B) ->
           {_K, _A, G} = node_dirs(B, "b"),
           Key = new_pub(),
-          Line = unicode:characters_to_binary(["noisegate-25519 ", b64(Key), " a@h\n"]),
+          Line = unicode:characters_to_binary(["noisegate-448 ", b64(Key), " a@h\n"]),
           {0, _, _} = run(["add", "-" | G], #{stdin => fun() -> Line end})
       end) end}].
 
@@ -211,7 +211,7 @@ remove_test_() ->
       fun() -> with_dir(fun(B) ->
           {K, A, G} = node_dirs(B, "b"),
           Key = new_pub(),
-          {0, _, _} = add(["a@h", b64(Key), "--curve", "25519"], G),
+          {0, _, _} = add(["a@h", b64(Key), "--curve", "448"], G),
           {0, Out, <<>>} = run(["remove", "a@h" | G]),
           ?assert(contains(Out, fp(Key))),
           ?assertEqual(unknown_name, noisegate_keys:check_peer(<<"a@h">>, Key, keys_opts(K, A)))
@@ -221,7 +221,7 @@ remove_test_() ->
           {K, A, G} = node_dirs(B, "b"),
           K1 = new_pub(),
           K2 = new_pub448(),
-          {0, _, _} = add(["a@h", b64(K1), "--curve", "25519"], G),
+          {0, _, _} = add(["a@h", b64(K1), "--curve", "448"], G),
           {0, _, _} = add(["a@h", b64(K2), "--curve", "448"], G),
           {2, <<>>, Err} = run(["remove", "a@h" | G]),
           ?assert(contains(Err, fp(K1))),
@@ -232,7 +232,7 @@ remove_test_() ->
           ?assertEqual(unknown_name, noisegate_keys:check_peer(<<"a@h">>, K1, O)),
           ?assertEqual(unknown_name, noisegate_keys:check_peer(<<"a@h">>, K2, O)),
           ?assertEqual(allowed, noisegate_keys:check_peer(<<"a@h">>, K2, O#{curve => dh448})),
-          {0, _, _} = add(["a@h", b64(K1), "--curve", "25519"], G),
+          {0, _, _} = add(["a@h", b64(K1), "--curve", "448"], G),
           {0, _, _} = run(["remove", "a@h", "--all" | G]),
           ?assertEqual(unknown_name, noisegate_keys:check_peer(<<"a@h">>, K1, O)),
           ?assertEqual(unknown_name, noisegate_keys:check_peer(<<"a@h">>, K2, O#{curve => dh448}))
@@ -241,7 +241,7 @@ remove_test_() ->
       fun() -> with_dir(fun(B) ->
           {_K, A, G} = node_dirs(B, "b"),
           Key = new_pub(),
-          {0, _, _} = add(["a@h", b64(Key), "--curve", "25519"], G),
+          {0, _, _} = add(["a@h", b64(Key), "--curve", "448"], G),
           ?assertMatch({1, _, _}, run(["remove", "zz@h" | G])),
           ?assertMatch({1, _, _}, run(["remove", "a@h", "--fingerprint", fp(new_pub()) | G])),
           ?assertMatch({2, _, _}, run(["remove", "a@h", "--all", "--fingerprint", fp(Key) | G])),
@@ -256,7 +256,7 @@ show_test_() ->
       fun() -> with_dir(fun(B) ->
           {_K, A, G} = node_dirs(B, "b"),
           [K1, K2] = [new_pub(), new_pub448()],
-          {0, _, _} = add(["a@h", b64(K1), "--curve", "25519", "--comment", "hello world"], G),
+          {0, _, _} = add(["a@h", b64(K1), "--curve", "448", "--comment", "hello world"], G),
           {0, Out, <<>>} = run(["show", "a@h" | G]),
           [?assert(contains(Out, S)) || S <- ["a@h", fp(K1), b64(K1), "hello world", A, ".pub"]],
           {0, _, _} = add(["a@h", b64(K2), "--curve", "448"], G),
@@ -289,9 +289,9 @@ list_test_() ->
       fun() -> with_dir(fun(B) ->
           {_K, A, G} = node_dirs(B, "b"),
           [K1, K2, K3] = [new_pub() || _ <- [1, 2, 3]],
-          {0, _, _} = add(["b@h", b64(K1), "--curve", "25519"], G),
-          {0, _, _} = add(["a@h", b64(K2), "--curve", "25519"], G),
-          {0, _, _} = add(["c@h", b64(K3), "--curve", "25519"], G),
+          {0, _, _} = add(["b@h", b64(K1), "--curve", "448"], G),
+          {0, _, _} = add(["a@h", b64(K2), "--curve", "448"], G),
+          {0, _, _} = add(["c@h", b64(K3), "--curve", "448"], G),
           Dot = filename:join(A, ".hidden.pub"),
           ok = file:write_file(Dot, "x"),
           ok = file:make_symlink(filename:join(A, "a@h." ++ hex(K2) ++ ".pub"), filename:join(A, "link.pub")),
@@ -322,9 +322,9 @@ list_test_() ->
      {"all authorized directories are listed",
       fun() -> with_dir(fun(B) ->
           A1 = filename:join(B, "a1"), A2 = filename:join(B, "a2"),
-          {0, _, _} = run(["add", "x@h", b64(new_pub()), "--curve", "25519",
+          {0, _, _} = run(["add", "x@h", b64(new_pub()), "--curve", "448",
                            "--authorized-dir", A1, "--authorized-dir", A2]),
-          {0, _, _} = run(["add", "y@h", b64(new_pub()), "--curve", "25519",
+          {0, _, _} = run(["add", "y@h", b64(new_pub()), "--curve", "448",
                            "--authorized-dir", A2, "--authorized-dir", A1]),
           {0, Out, _} = run(["list", "--authorized-dir", A1, "--authorized-dir", A2]),
           ?assertEqual(2, length(binary:split(Out, <<"\n">>, [global, trim_all]))),
@@ -350,7 +350,7 @@ check_test_() ->
       fun() -> with_dir(fun(B) ->
           {_K, _A, G} = node_dirs(B, "b"),
           [K1, K2] = [new_pub(), new_pub()],
-          {0, _, _} = add(["a@h", b64(K1), "--curve", "25519"], G),
+          {0, _, _} = add(["a@h", b64(K1), "--curve", "448"], G),
           {0, <<"ok\n">>, <<>>} = run(["check", "a@h", fp(K1) | G]),
           {0, <<"ok\n">>, <<>>} = run(["check", "a@h", lists:nthtail(7, fp(K1)) | G]),
           {0, <<>>, <<>>} = run(["check", "-q", "a@h", fp(K1) | G]),
@@ -382,7 +382,7 @@ usage_test_() ->
           {0, InitOut, <<>>} = run(["init", "-q", "--node", "a@h" | G]),
           [Only] = binary:split(InitOut, <<"\n">>, [global, trim_all]),
           ?assertMatch(<<"noisegate-448 ", _/binary>>, Only),
-          {0, AddOut, <<>>} = add(["b@h", b64(Key), "--curve", "25519", "-q"], G),
+          {0, AddOut, <<>>} = add(["b@h", b64(Key), "--curve", "448", "-q"], G),
           ?assertEqual(list_to_binary(fp(Key) ++ "\n"), AddOut),
           {0, <<>>, <<>>} = run(["remove", "-q", "b@h" | G])
       end) end}].
@@ -393,8 +393,8 @@ two_node_workflow_test() ->
     with_dir(fun(B) ->
         {KA, AA, GA} = node_dirs(B, "a"),
         {KB, AB, GB} = node_dirs(B, "b"),
-        {0, OutA, _} = run(["init", "--node", "a@h", "--curve", "25519" | GA]),
-        {0, OutB, _} = run(["init", "--node", "b@h", "--curve", "25519" | GB]),
+        {0, OutA, _} = run(["init", "--node", "a@h", "--curve", "448" | GA]),
+        {0, OutB, _} = run(["init", "--node", "b@h", "--curve", "448" | GB]),
         {0, _, _} = run(["add", "-" | GB], #{stdin => OutA}),
         {0, _, _} = run(["add", "-" | GA], #{stdin => OutB}),
         {ok, IA} = noisegate_keys:load_or_generate(<<"a@h">>, (keys_opts(KA, AA))#{generate => false}),

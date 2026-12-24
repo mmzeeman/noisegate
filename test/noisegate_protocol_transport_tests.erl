@@ -5,8 +5,8 @@
 -include_lib("eunit/include/eunit.hrl").
 
 -define(P, noisegate_protocol).
--define(CHACHA, "Noise_XX_25519_ChaChaPoly_BLAKE2b").
--define(AESGCM, "Noise_XX_25519_AESGCM_SHA512").
+-define(CHACHA, "Noise_IK_448_ChaChaPoly_BLAKE2b").
+-define(AESGCM, "Noise_IK_448_AESGCM_SHA512").
 -define(SUITES, [?CHACHA, ?AESGCM]).
 
 -define(LAST, 1).
@@ -22,7 +22,7 @@
 %% Returns the transmit cipher state of the initiator and the receive cipher
 %% state of the responder: a one directional channel.
 handshake(Name) ->
-    Opts = fun() -> [{noise, Name}, {s, herrie_keypair:new(dh25519)}] end,
+    Opts = fun() -> [{noise, Name}, {s, herrie_keypair:new(dh448)}] end,
     {ok, I} = herrie:handshake(Opts(), initiator),
     {ok, R} = herrie:handshake(Opts(), responder),
     hs_run(I, R).
