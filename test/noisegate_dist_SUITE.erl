@@ -45,16 +45,16 @@ init_per_testcase(Case, Config) ->
                         isolated_settings ->
                             [{"suite", "chachapoly_blake2b_448"},
                              {"accept_suites",
-                              "chachapoly_blake2b,aesgcm_sha512,aesgcm_blake2b"}];
+                              "chachapoly_blake2b_448,aesgcm_sha512_448,aesgcm_sha512_448"}];
                         _ -> []
                     end,
     ResponderOpts = case Case of
                         max_pending -> [{"max_pending", "2"}];
                         rekey -> [{"rekey_after", "frames:50"}];
                         isolated_settings ->
-                            [{"suite", "aesgcm_blake2b_448"},
+                            [{"suite", "chachapoly_blake2b_448"},
                              {"accept_suites",
-                              "chachapoly_blake2b,aesgcm_sha512,aesgcm_blake2b"}];
+                              "chachapoly_blake2b_448,aesgcm_sha512_448,aesgcm_sha512_448"}];
                         _ -> []
                     end,
     {PeerA, NodeA, NameA, DirA, AuthA, KeyA} =
@@ -176,22 +176,22 @@ unauthorized_and_name_binding(Config) ->
 
 supported_suites(Config) ->
     Root = ?config(case_root, Config),
-    %% The suites on the default curve (448); `aesgcm_sha256' exists only
+    %% The suites on the default curve (448); `aesgcm_sha512_448' exists only
     %% for 25519 and cannot be a node suite here.
     Suites = ["chachapoly_blake2b_448", "aesgcm_sha512_448",
-              "aesgcm_blake2b_448"],
+              "chachapoly_blake2b_448"],
     lists:foreach(
       fun(Suite) ->
               Pair = start_pair(Root, "suite_" ++ Suite,
                                 [{"suite", Suite}],
                                 [{"accept_suites",
-                                  "chachapoly_blake2b,aesgcm_sha512,aesgcm_blake2b"}]),
+                                  "chachapoly_blake2b_448,aesgcm_sha512_448,aesgcm_sha512_448"}]),
               {PeerA, _NodeA, _PeerB, NodeB} = Pair,
               ?assertEqual(pong, peer:call(PeerA, net_adm, ping, [NodeB])),
               stop_pair(Pair)
       end, Suites),
     DefaultOnly = start_pair(Root, "suite_reject",
-                             [{"suite", "aesgcm_blake2b_448"}], []),
+                             [{"suite", "chachapoly_blake2b_448"}], []),
     {PeerA1, _NodeA1, _PeerB1, NodeB1} = DefaultOnly,
     ?assertEqual(pang, peer:call(PeerA1, net_adm, ping, [NodeB1])),
     stop_pair(DefaultOnly),
@@ -370,7 +370,7 @@ isolated_settings(Config) ->
     ?assertEqual({error, not_ready},
                  peer:call(PeerA, noisegate_dist_config, get, [settings])),
     ?assertEqual(chachapoly_blake2b_448, SuiteA),
-    ?assertEqual(aesgcm_blake2b_448, SuiteB),
+    ?assertEqual(chachapoly_blake2b_448, SuiteB),
     ?assertNotEqual(DirA, DirB),
     ?assertEqual(pong, peer:call(PeerA, net_adm, ping, [NodeB], 30000)),
     ?assertEqual(pong, peer:call(PeerB, net_adm, ping, [NodeA], 30000)),
@@ -443,9 +443,9 @@ optfile_cli_precedence_start(Config) ->
     Dir = filename:join(Root, "cli_precedence_dir"),
     ok = filelib:ensure_dir(filename:join(Dir, "marker")),
     CliOptfile = write_optfile(Root, "cli_precedence_cli",
-                               [{dir, Dir}, {suite, aesgcm_blake2b}]),
+                               [{dir, Dir}, {suite, aesgcm_sha512_448}]),
     EnvOptfile = write_optfile(Root, "cli_precedence_env",
-                               [{dir, Dir}, {suite, aesgcm_sha256}]),
+                               [{dir, Dir}, {suite, aesgcm_sha512_448}]),
     Previous = os:getenv("NOISEGATE_OPTFILE"),
     true = os:putenv("NOISEGATE_OPTFILE", EnvOptfile),
     try
@@ -455,7 +455,7 @@ optfile_cli_precedence_start(Config) ->
                               "-eval", "noisegate_dist_SUITE:print_startup_suite()."]),
         ?assertEqual(0, Status),
         ?assertNotEqual(nomatch,
-                        binary:match(Output, <<"STARTUP_SUITE=aesgcm_blake2b">>))
+                        binary:match(Output, <<"STARTUP_SUITE=aesgcm_sha512_448">>))
     after
         case Previous of
             false -> os:unsetenv("NOISEGATE_OPTFILE");
