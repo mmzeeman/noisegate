@@ -121,13 +121,19 @@ do_initiate(Socket, TargetName, Keys, Opts, Deadline, Suite, ResponderPub) ->
     Nonce = crypto:strong_rand_bytes(16),
     Now = clock_now(Opts),
     EncTimestamp = noisegate_protocol:encrypt_timestamp(SuiteId, ResponderPub, Nonce, Now),
-    Header = noisegate_protocol:hello_header(SuiteId),
+    %% Compute Msg1Len from the actual name length (the header must contain
+    %% the real length, not the minimum).
+    OwnName = maps:get(own_name, Opts),
+    NameLen = byte_size(OwnName),
+    Msg1Len = noisegate_protocol:msg1_length_for_name(Suite, NameLen),
+    Header = noisegate_protocol:hello_header(SuiteId, Msg1Len),
     Prologue = noisegate_protocol:prologue(Header, Nonce, EncTimestamp,
                                            TargetName, SuiteId, 0),
     case handshake_state(Suite, Prologue, Keys, initiator, ResponderPub) of
         {ok, State0} ->
-            case herrie:step_handshake(State0, {send, <<>>}) of
-                {ok, send, Msg1, State1} ->
+            Payload = noisegate_protocol:encode_name(OwnName),
+            case herrie:step_handshake(State0, {send, Payload}) of
+                {ok, send, Msg1, State1} when byte_size(Msg1) =:= Msg1Len ->
                     Mac1 = noisegate_protocol:mac1(SuiteId, ResponderPub,
                                                    Header, Nonce, EncTimestamp, Msg1),
                     Flight1 = <<Header/binary, Nonce/binary, EncTimestamp/binary,
@@ -139,6 +145,8 @@ do_initiate(Socket, TargetName, Keys, Opts, Deadline, Suite, ResponderPub) ->
                         {error, Reason} ->
                             {error, Reason}
                     end;
+                {ok, send, Msg1, _State1} ->
+                    {error, {bad_msg1_length, byte_size(Msg1), Msg1Len}};
                 {ok, _Direction, _Msg, _State} ->
                     {error, handshake_failed};
                 {error, _} ->
@@ -175,44 +183,28 @@ initiate_flight2(Socket, TargetName, Keys, _Opts, Deadline, Suite, State1, Respo
             Error
     end.
 
-initiate_flight3(Socket, TargetName, _Keys, Deadline, Suite, State2, ResponderPub) ->
-    %% Read the 18-byte confirmation frame: <<16:16, Tag:16/binary>>
-    case read_exact(Socket, 18, Deadline) of
-        {ok, <<16:16, Tag:16/binary>>} ->
-            %% The responder sends the confirmation tag. The initiator
-            %% verifies it by decrypting with its receive cipher state.
-            %% For IK, the initiator's send CS encrypts and the receive CS
-            %% decrypts. We need to check which one the responder used.
-            %% The responder encrypts with its send CS (which is the
-            %% initiator's receive CS after split).
-            %% We verify by attempting to decrypt with the appropriate CS.
-            case verify_confirm_initiator(State2, Tag) of
-                {ok, State3, Split} ->
-                    RemoteKey = remote_public_key(State3),
-                    {ok, result(Split, TargetName, RemoteKey, Suite)};
+initiate_flight3(Socket, TargetName, _Keys, _Deadline, Suite, State2, _ResponderPub) ->
+    %% The initiator sends the confirmation tag (flight 3).
+    %% Finalize the handshake to get the cipher states, then use the send
+    %% cipher state to encrypt the confirmation.
+    case herrie_hs_state:finalize(State2) of
+        {ok, Split} ->
+            SendCS = maps:get(tx, Split),
+            case herrie_cipher_state:encrypt_with_ad(SendCS, ?CONFIRM_AD, <<>>) of
+                {ok, _CS1, Tag} ->
+                    Frame = noisegate_protocol:confirm_frame(Tag),
+                    case gen_tcp:send(Socket, Frame) of
+                        ok ->
+                            RemoteKey = remote_public_key(State2),
+                            {ok, result(Split, TargetName, RemoteKey, Suite)};
+                        {error, Reason} ->
+                            {error, Reason}
+                    end;
                 {error, _} ->
                     {error, handshake_failed}
             end;
-        {ok, _} ->
-            {error, handshake_failed};
-        {error, _} = Error ->
-            Error
-    end.
-
-verify_confirm_initiator(State, Tag) ->
-    %% Try to finalize and use the receive cipher state to decrypt the tag.
-    try
-        {ok, Split} = herrie_hs_state:finalize(State),
-        RecvCS = maps:get(rx, Split),
-        case herrie_cipher_state:decrypt_with_ad(RecvCS, ?CONFIRM_AD, Tag) of
-            {ok, _CS1, <<>>} ->
-                %% The plaintext should be empty (we encrypted <<>> with AD).
-                {ok, State, Split};
-            _ ->
-                {error, handshake_failed}
-        end
-    catch
-        _:_ -> {error, handshake_failed}
+        {error, _} ->
+            {error, handshake_failed}
     end.
 
 %%
@@ -424,15 +416,24 @@ respond_send_msg2(Socket, OwnName, Suite, State1, Opts, Deadline, Mac1, Timestam
     end.
 
 respond_flight3(Socket, Suite, State2, Opts, Deadline, Mac1, Timestamp) ->
-    %% Read the 18-byte confirmation frame.
+    %% Read the 18-byte confirmation frame from the initiator.
     case read_exact(Socket, 18, Deadline) of
         {ok, <<16:16, Tag:16/binary>>} ->
-            %% Verify the confirmation tag using the send cipher state.
-            case verify_confirm_responder(State2, Tag) of
-                {ok, State3, Split} ->
-                    RemoteKey = remote_public_key(State3),
-                    RemoteName = remote_name(State3),
-                    {ok, result(Split, RemoteName, RemoteKey, Suite)};
+            %% Verify the confirmation tag using the receive cipher state.
+            %% The initiator encrypted with its send CS, which is the
+            %% responder's receive CS after split.
+            case herrie_hs_state:finalize(State2) of
+                {ok, Split} ->
+                    RecvCS = maps:get(rx, Split),
+                    case herrie_cipher_state:decrypt_with_ad(RecvCS, ?CONFIRM_AD, Tag) of
+                        {ok, _CS1, <<>>} ->
+                            RemoteKey = remote_public_key(State2),
+                            RemoteName = remote_name(State2),
+                            {ok, result(Split, RemoteName, RemoteKey, Suite)};
+                        _ ->
+                            release_replay(Opts, Mac1),
+                            {error, handshake_failed}
+                    end;
                 {error, _} ->
                     release_replay(Opts, Mac1),
                     {error, handshake_failed}
@@ -443,20 +444,6 @@ respond_flight3(Socket, Suite, State2, Opts, Deadline, Mac1, Timestamp) ->
         {error, _} = Error ->
             release_replay(Opts, Mac1),
             Error
-    end.
-
-verify_confirm_responder(State, Tag) ->
-    try
-        {ok, Split} = herrie_hs_state:finalize(State),
-        SendCS = maps:get(tx, Split),
-        case herrie_cipher_state:decrypt_with_ad(SendCS, ?CONFIRM_AD, Tag) of
-            {ok, _CS1, <<>>} ->
-                {ok, State, Split};
-            _ ->
-                {error, handshake_failed}
-        end
-    catch
-        _:_ -> {error, handshake_failed}
     end.
 
 %%
