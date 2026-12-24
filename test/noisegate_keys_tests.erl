@@ -366,7 +366,7 @@ watch(Dir, Parent, Loose) ->
     after 0 ->
         case file:list_dir(Dir) of
             {ok, Names} ->
-                Bad = [N || N <- Names,
+                Bad = [N || N <- Names, lists:prefix(".noisegate-tmp-", N),
                             case file:read_link_info(filename:join(Dir, N)) of
                                 {ok, #file_info{size = S, mode = M}} ->
                                     S > 0 andalso (M band 8#077) =/= 0;
