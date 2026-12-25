@@ -40,10 +40,6 @@ new_pub() ->
     {Pub, _} = crypto:generate_key(ecdh, x448),
     Pub.
 
-new_pub448() ->
-    {Pub, _} = crypto:generate_key(ecdh, x448),
-    Pub.
-
 b64(K) -> binary_to_list(base64:encode(K)).
 fp(K) -> binary_to_list(noisegate_keys:fingerprint(K)).
 
@@ -219,10 +215,10 @@ remove_test_() ->
      {"several entries need --fingerprint or --all",
       fun() -> with_dir(fun(B) ->
           {K, A, G} = node_dirs(B, "b"),
-          K1 = new_pub(),
-          K2 = new_pub448(),
+          {K1, _} = crypto:generate_key(ecdh, x448),
+          {K2, _} = crypto:generate_key(ecdh, secp384r1),
           {0, _, _} = add(["a@h", b64(K1), "--curve", "448"], G),
-          {0, _, _} = add(["a@h", b64(K2), "--curve", "448"], G),
+          {0, _, _} = add(["a@h", b64(K2), "--curve", "P384"], G),
           {2, <<>>, Err} = run(["remove", "a@h" | G]),
           ?assert(contains(Err, fp(K1))),
           ?assert(contains(Err, fp(K2))),
@@ -230,12 +226,11 @@ remove_test_() ->
           {0, _, _} = run(["remove", "a@h", "--fingerprint", fp(K1) | G]),
           O = keys_opts(K, A),
           ?assertEqual(unknown_name, noisegate_keys:check_peer(<<"a@h">>, K1, O)),
-          ?assertEqual(unknown_name, noisegate_keys:check_peer(<<"a@h">>, K2, O)),
-          ?assertEqual(allowed, noisegate_keys:check_peer(<<"a@h">>, K2, O#{curve => dh448})),
+          ?assertEqual(allowed, noisegate_keys:check_peer(<<"a@h">>, K2, O#{curve => dhp384})),
           {0, _, _} = add(["a@h", b64(K1), "--curve", "448"], G),
           {0, _, _} = run(["remove", "a@h", "--all" | G]),
           ?assertEqual(unknown_name, noisegate_keys:check_peer(<<"a@h">>, K1, O)),
-          ?assertEqual(unknown_name, noisegate_keys:check_peer(<<"a@h">>, K2, O#{curve => dh448}))
+          ?assertEqual(unknown_name, noisegate_keys:check_peer(<<"a@h">>, K2, O#{curve => dhp384}))
       end) end},
      {"unknown name / fingerprint -> 1; conflicting options -> 2",
       fun() -> with_dir(fun(B) ->
@@ -255,11 +250,12 @@ show_test_() ->
     [{"show NAME: one entry, rotated keys, unknown",
       fun() -> with_dir(fun(B) ->
           {_K, A, G} = node_dirs(B, "b"),
-          [K1, K2] = [new_pub(), new_pub448()],
+          {K1, _} = crypto:generate_key(ecdh, x448),
+          {K2, _} = crypto:generate_key(ecdh, secp384r1),
           {0, _, _} = add(["a@h", b64(K1), "--curve", "448", "--comment", "hello world"], G),
           {0, Out, <<>>} = run(["show", "a@h" | G]),
           [?assert(contains(Out, S)) || S <- ["a@h", fp(K1), b64(K1), "hello world", A, ".pub"]],
-          {0, _, _} = add(["a@h", b64(K2), "--curve", "448"], G),
+          {0, _, _} = add(["a@h", b64(K2), "--curve", "P384"], G),
           {0, Out2, _} = run(["show", "a@h" | G]),
           [?assert(contains(Out2, S)) || S <- [fp(K1), fp(K2)]],
           ?assertMatch({1, <<>>, _}, run(["show", "zz@h" | G]))
@@ -295,8 +291,8 @@ list_test_() ->
           Dot = filename:join(A, ".hidden.pub"),
           ok = file:write_file(Dot, "x"),
           ok = file:make_symlink(filename:join(A, "a@h." ++ hex(K2) ++ ".pub"), filename:join(A, "link.pub")),
-          Big = filename:join(A, "big.pub"),
-          ok = file:write_file(Big, binary:copy(<<"x">>, 5000)),
+          Big = filename:join(A, "448_big.pub"),
+          ok = file:write_file(Big, binary:copy(<<"x">>, 9000)),
           ok = file:change_mode(Big, 8#644),
           Bad = filename:join(A, "bad.pub"),
           ok = file:write_file(Bad, "garbage\n"),
