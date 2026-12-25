@@ -95,14 +95,26 @@ run_matrix(Curve, Config) ->
                   run_accept_row(Curve, Suite, Accepted, RName, IName,
                                  RKeys, IKeys, RAuth, IAuth)
           end, curve_combos(Curve)),
-        %% Foreign key type offer
+        %% Foreign key type offer: the initiator must use keys of the foreign
+        %% curve so it can actually send the hello header; the responder
+        %% refuses based on the header before any key work.
         ForeignCurve = foreign_curve(Curve),
         ForeignSuite = suite_for(ForeignCurve, aesgcm_sha512),
+        ForeignTag = noisegate_curves:token(ForeignCurve),
+        ForeignIKeys = identity(Root, "init_foreign_" ++ ForeignTag, IName, ForeignCurve),
+        ForeignIAuth = filename:join([Root, "init_foreign_" ++ ForeignTag, "authorized.d"]),
+        %% The initiator needs a foreign-curve public key for the responder name
+        %% to look up before it can send the offer.
+        {ForeignRPub, _} = new_pair(ForeignCurve),
+        {ok, _} = noisegate_keys:add_peer(RName, ForeignRPub,
+                                           #{authorized_dirs => [ForeignIAuth],
+                                             node_name => RName, curve => ForeignCurve}),
         run_refuse_row(Curve, ForeignCurve, ForeignSuite, RName, IName,
-                       RKeys, IKeys, RAuth, IAuth)
+                       RKeys, ForeignIKeys, RAuth, ForeignIAuth)
     after
         file:del_dir_r(filename:join(Root, "resp_" ++ Tag)),
-        file:del_dir_r(filename:join(Root, "init_" ++ Tag))
+        file:del_dir_r(filename:join(Root, "init_" ++ Tag)),
+        file:del_dir_r(filename:join(Root, "init_foreign_" ++ noisegate_curves:token(foreign_curve(Curve))))
     end,
     ok.
 
@@ -110,6 +122,7 @@ suite_for(Curve, Combo) ->
     noisegate_protocol:combo_suite(Combo, Curve).
 
 run_accept_row(Curve, Suite, Accepted, RName, IName, RKeys, IKeys, RAuth, IAuth) ->
+    noisegate_replay:create_table(),
     IOpts = #{own_name => IName, node_name => IName, authorized_dirs => [IAuth],
               suite => Suite, accept_suites => [noisegate_protocol:suite_combo(Suite)]},
     ROpts = #{node_name => RName, authorized_dirs => [RAuth],
@@ -130,6 +143,7 @@ run_accept_row(Curve, Suite, Accepted, RName, IName, RKeys, IKeys, RAuth, IAuth)
     end.
 
 run_refuse_row(Curve, ForeignCurve, Suite, RName, IName, RKeys, IKeys, RAuth, IAuth) ->
+    noisegate_replay:create_table(),
     IOpts = #{own_name => IName, node_name => IName, authorized_dirs => [IAuth],
               suite => Suite, accept_suites => [noisegate_protocol:suite_combo(Suite)]},
     ROpts = #{node_name => RName, authorized_dirs => [RAuth],
@@ -144,15 +158,21 @@ run_refuse_row(Curve, ForeignCurve, Suite, RName, IName, RKeys, IKeys, RAuth, IA
     ?assertMatch({error, {wrong_curve, Suite, ForeignCurve, Curve}}, RResult).
 
 refusal_precedes_key_work_test(Config) ->
+    noisegate_replay:create_table(),
     Root = ?config(root, Config),
     RName = <<"resp_pre@host">>,
     IName = <<"init_pre@host">>,
+    %% Responder has dh448, initiator has dhp384 so it can send a P384 offer
     RKeys = identity(Root, "resp_pre", RName, dh448),
-    IKeys = identity(Root, "init_pre", IName, dh448),
+    IKeys = identity(Root, "init_pre", IName, dhp384),
     RAuth = filename:join([Root, "resp_pre", "authorized.d"]),
     IAuth = filename:join([Root, "init_pre", "authorized.d"]),
-    ok = add_peer(RName, noisegate_keys:public(RKeys), IAuth, dh448),
-    ok = add_peer(IName, noisegate_keys:public(IKeys), RAuth, dh448),
+    %% The initiator needs a dhp384 public key for the responder name to look up
+    {RPub384, _} = new_pair(dhp384),
+    {ok, _} = noisegate_keys:add_peer(RName, RPub384,
+                                       #{authorized_dirs => [IAuth],
+                                         node_name => RName, curve => dhp384}),
+    ok = add_peer(IName, noisegate_keys:public(IKeys), RAuth, dhp384),
     %% Offer a P384 suite to a 448 node: must be refused before any DH work
     Suite = aesgcm_sha512_p384,
     IOpts = #{own_name => IName, node_name => IName, authorized_dirs => [IAuth],

@@ -48,9 +48,14 @@
 %% Creates the replay cache table. Called from `noisegate_dist_sup:init/1'.
 -spec create_table() -> ok.
 create_table() ->
-    _ = ets:new(?TABLE, [set, public, named_table, {write_concurrency, true}]),
-    true = ets:insert(?TABLE, {?CREATED_KEY, erlang:monotonic_time(millisecond)}),
-    ok.
+    case ets:whereis(?TABLE) of
+        undefined ->
+            _ = ets:new(?TABLE, [set, public, named_table, {write_concurrency, true}]),
+            true = ets:insert(?TABLE, {?CREATED_KEY, erlang:monotonic_time(millisecond)}),
+            ok;
+        _ ->
+            ok
+    end.
 
 %% Atomically claims a Mac1 value. Returns `ok' on success, `{error, replay}'
 %% when the value is already present, or `{error, replay_cache_full}' when the

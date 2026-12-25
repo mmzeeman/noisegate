@@ -25,6 +25,7 @@
 
 -export([
     hello_header/1,
+    hello_header/2,
     hello/2,
     parse_hello_header/1,
     parse_reply_header/2,
@@ -43,6 +44,7 @@
     combo_suite/2,
     known_combos/0,
     msg1_length/1,
+    msg1_length_for_name/2,
     msg1_length_range/1,
     msg2_length/1,
     known_suites/0,
@@ -206,15 +208,21 @@ hash_token(sha512) -> "SHA512".
 %%           Msg2 = C + (C + 16) + (D + K) + 16
 -spec msg1_length(suite()) -> pos_integer().
 msg1_length(Suite) ->
+    msg1_length_for_name(Suite, ?MIN_NAME_LENGTH).
+
+%% Message-1 length for a specific node name length. The name is length-prefixed
+%% (2 bytes) and encrypted (16-byte MAC), so the length grows with the name.
+-spec msg1_length_for_name(suite(), pos_integer()) -> pos_integer().
+msg1_length_for_name(Suite, NameLen) ->
     {Curve, _, _, Pattern} = suite_spec(Suite),
     D = noisegate_curves:dhpklen(Curve),
     case Pattern of
         ik ->
-            2 * D + 16 + (2 + ?MIN_NAME_LENGTH + 16);
+            2 * D + 16 + (2 + NameLen + 16);
         hybrid_ik ->
             K = 1568,
             C = 1568,
-            C + (D + K) + (D + 16) + (K + 16) + (2 + ?MIN_NAME_LENGTH + 16)
+            C + (D + K) + (D + 16) + (K + 16) + (2 + NameLen + 16)
     end.
 
 -spec msg1_length_range(suite()) -> {pos_integer(), pos_integer()}.
@@ -246,8 +254,14 @@ msg2_length(Suite) ->
 
 -spec hello_header(5 | 6 | 8 | 9 | 20 | 21 | 22 | 23) -> <<_:64>>.
 hello_header(SuiteId) ->
+    hello_header(SuiteId, msg1_length(suite_atom(SuiteId))).
+
+%% Hello header with an explicit message-1 length (for names longer than the
+%% minimum). The length must be within the range for the suite.
+-spec hello_header(5 | 6 | 8 | 9 | 20 | 21 | 22 | 23, pos_integer()) -> <<_:64>>.
+hello_header(SuiteId, Msg1Len) ->
     _ = suite_atom(SuiteId),
-    <<?HELLO_MAGIC/binary, ?VERSION:8, SuiteId:8, (msg1_length(suite_atom(SuiteId))):16>>.
+    <<?HELLO_MAGIC/binary, ?VERSION:8, SuiteId:8, Msg1Len:16>>.
 
 -spec hello(5 | 6 | 8 | 9 | 20 | 21 | 22 | 23, binary()) -> binary().
 hello(SuiteId, Msg1) when is_binary(Msg1) ->
