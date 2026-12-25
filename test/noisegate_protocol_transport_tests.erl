@@ -22,9 +22,11 @@
 %% Returns the transmit cipher state of the initiator and the receive cipher
 %% state of the responder: a one directional channel.
 handshake(Name) ->
-    Opts = fun() -> [{noise, Name}, {s, herrie_keypair:new(dh448)}] end,
-    {ok, I} = herrie:handshake(Opts(), initiator),
-    {ok, R} = herrie:handshake(Opts(), responder),
+    IStatic = herrie_keypair:new(dh448),
+    RStatic = herrie_keypair:new(dh448),
+    RPub = herrie_keypair:pubkey(RStatic),
+    {ok, I} = herrie:handshake([{noise, Name}, {s, IStatic}, {rs, RPub}], initiator),
+    {ok, R} = herrie:handshake([{noise, Name}, {s, RStatic}], responder),
     hs_run(I, R).
 
 hs_run(I, R) ->
