@@ -45,7 +45,7 @@ init_per_testcase(Case, Config) ->
                         isolated_settings ->
                             [{"suite", "chachapoly_blake2b_448"},
                              {"accept_suites",
-                              "chachapoly_blake2b_448,aesgcm_sha512_448,aesgcm_sha512_448"}];
+                              "chachapoly_blake2b,aesgcm_sha512"}];
                         _ -> []
                     end,
     ResponderOpts = case Case of
@@ -54,7 +54,7 @@ init_per_testcase(Case, Config) ->
                         isolated_settings ->
                             [{"suite", "chachapoly_blake2b_448"},
                              {"accept_suites",
-                              "chachapoly_blake2b_448,aesgcm_sha512_448,aesgcm_sha512_448"}];
+                              "chachapoly_blake2b,aesgcm_sha512"}];
                         _ -> []
                     end,
     {PeerA, NodeA, NameA, DirA, AuthA, KeyA} =
@@ -176,16 +176,14 @@ unauthorized_and_name_binding(Config) ->
 
 supported_suites(Config) ->
     Root = ?config(case_root, Config),
-    %% The suites on the default curve (448); `aesgcm_sha512_448' exists only
-    %% for 25519 and cannot be a node suite here.
-    Suites = ["chachapoly_blake2b_448", "aesgcm_sha512_448",
-              "chachapoly_blake2b_448"],
+    %% The suites on the default curve (448).
+    Suites = ["chachapoly_blake2b_448", "aesgcm_sha512_448"],
     lists:foreach(
       fun(Suite) ->
               Pair = start_pair(Root, "suite_" ++ Suite,
                                 [{"suite", Suite}],
                                 [{"accept_suites",
-                                  "chachapoly_blake2b_448,aesgcm_sha512_448,aesgcm_sha512_448"}]),
+                                  "chachapoly_blake2b,aesgcm_sha512"}]),
               {PeerA, _NodeA, _PeerB, NodeB} = Pair,
               ?assertEqual(pong, peer:call(PeerA, net_adm, ping, [NodeB])),
               stop_pair(Pair)
