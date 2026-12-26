@@ -273,7 +273,7 @@ accept_offer(Socket, HelloHeader, Msg1Len, OwnName, Suite, Keys, Opts, Combos, D
             end
     end.
 
-refuse_offer(Socket, Suite, Msg1Len, Deadline, Refusal) ->
+refuse_offer(Socket, _Suite, Msg1Len, Deadline, Refusal) ->
     log_refusal(Refusal),
     %% Read and discard the rest of flight 1 (nonce, enc_timestamp, mac1, msg1)
     %% without any crypto work.
@@ -306,7 +306,6 @@ respond_flight1(Socket, HelloHeader, Msg1Len, OwnName, Suite, Keys, Opts, Deadli
 respond_verify(Socket, HelloHeader, Nonce, EncTimestamp, Mac1, Msg1,
                OwnName, Suite, Keys, Opts, Deadline) ->
     SuiteId = noisegate_protocol:suite_id(Suite),
-    Curve = noisegate_protocol:suite_curve(Suite),
     OwnPub = noisegate_keys:public(Keys),
     %% Verify Mac1 before any DH/KEM work.
     case noisegate_protocol:verify_mac1(SuiteId, OwnPub, HelloHeader, Nonce,
@@ -378,9 +377,6 @@ respond_handshake_1(Socket, HelloHeader, Nonce, EncTimestamp, Msg1,
                                 release_replay(Opts, Mac1),
                                 {error, Reason}
                         end;
-                    {ok, rcvd, _Unexpected, _State1} ->
-                        release_replay(Opts, Mac1),
-                        {error, handshake_failed};
                     {error, _} ->
                         release_replay(Opts, Mac1),
                         {error, handshake_failed}
@@ -399,7 +395,7 @@ release_replay(Opts, Mac1) ->
     Handle = maps:get(replay_handle, Opts, undefined),
     noisegate_replay:release(Handle, Mac1).
 
-respond_send_msg2(Socket, OwnName, Suite, State1, Opts, Deadline, Mac1, Timestamp, RemoteName) ->
+respond_send_msg2(Socket, _OwnName, Suite, State1, Opts, Deadline, Mac1, Timestamp, RemoteName) ->
     case herrie:step_handshake(State1, {send, <<>>}) of
         {ok, send, Msg2, State2} ->
             case gen_tcp:send(Socket, noisegate_protocol:reply_ok(Msg2)) of
@@ -415,7 +411,7 @@ respond_send_msg2(Socket, OwnName, Suite, State1, Opts, Deadline, Mac1, Timestam
             {error, handshake_failed}
     end.
 
-respond_flight3(Socket, Suite, State2, Opts, Deadline, Mac1, Timestamp, RemoteName) ->
+respond_flight3(Socket, Suite, State2, Opts, Deadline, Mac1, _Timestamp, RemoteName) ->
     %% Read the 18-byte confirmation frame from the initiator.
     case read_exact(Socket, 18, Deadline) of
         {ok, <<16:16, Tag:16/binary>>} ->
