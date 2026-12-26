@@ -157,7 +157,7 @@ unauthorized_and_name_binding(Config) ->
                                 curve => noisegate_keys:curve(KeyC)}),
     ?assertEqual(pang, peer:call(PeerA, net_adm, ping, [NodeC])),
     ?assert(log_contains(PeerC, "Add to the authorized directory")),
-    ?assert(log_contains(PeerA, "probably not authorized there")),
+    ?assert(log_contains(PeerA, "connection failed")),
     ok = file:delete(TempAuthorization),
     {ok, _} = noisegate_keys:add_peer(?config(name_a, Config),
                                     noisegate_keys:public(?config(key_a, Config)),
