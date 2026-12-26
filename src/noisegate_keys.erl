@@ -41,6 +41,7 @@
     fingerprint/1,
     authorized_line/3,
     check_peer/3,
+    lookup_peer/2,
     add_peer/3,
     remove_peer/3,
     list_peers/1,
@@ -55,8 +56,8 @@
 -define(KEY_FILE, "id_noise").
 -define(AUTHORIZED_SUBDIR, "authorized.d").
 -define(STATIC_FILE, "(authorized_keys)").
--define(MAX_PUB_FILE, 4096).
--define(MAX_KEY_FILE, 1024).
+-define(MAX_PUB_FILE, 8192).
+-define(MAX_KEY_FILE, 8192).
 -define(MAX_NAME, 255).
 
 -type node_name() :: atom() | binary() | string().
@@ -419,14 +420,14 @@ secret_line(Curve, Secret) ->
 run_keygen(undefined, Curve) ->
     try herrie_keypair:new(Curve) of
         KeyPair ->
-            {ok, herrie_keypair:seckey(KeyPair)}
+            {ok, full_seckey(Curve, KeyPair)}
     catch
         _:_ -> {error, keygen_failed}
     end;
 run_keygen(Keygen, Curve) ->
-    DhLen = noisegate_curves:dhlen(Curve),
+    SecLen = noisegate_curves:seckey_len(Curve),
     try Keygen() of
-        {_Pub, Secret} when byte_size(Secret) =:= DhLen ->
+        {_Pub, Secret} when byte_size(Secret) =:= SecLen ->
             {ok, Secret};
         _ ->
             {error, bad_keygen}
@@ -434,13 +435,43 @@ run_keygen(Keygen, Curve) ->
         _:_ -> {error, keygen_failed}
     end.
 
+%% HERRIE-1.2.1-TODO: Once herrie 1.2.1 is released, `herrie_keypair:seckey/1'
+%% will return the full secret `<<DHSec, KEMSec>>' for hybrid key pairs
+%% (matching the wire/storage format). At that point, simplify this to:
+%%   full_seckey(_Type, KeyPair) -> herrie_keypair:seckey(KeyPair).
+%% For now we work around the limitation by extracting both parts manually.
+full_seckey({hybrid, _DH, _KEM} = _Type, KeyPair) ->
+    DhSec = herrie_keypair:seckey(herrie_keypair:dh_part(KeyPair)),
+    KemSec = herrie_keypair:seckey(herrie_keypair:kem_part(KeyPair)),
+    <<DhSec/binary, KemSec/binary>>;
+full_seckey(_Type, KeyPair) ->
+    herrie_keypair:seckey(KeyPair).
+
 key_info(Curve, Secret, Generated) ->
-    Pub = herrie_keypair:pubkey(herrie_keypair:new(Curve, Secret, undefined)),
+    Pub = public_from_secret(Curve, Secret),
     #{public => Pub,
       secret => fun() -> Secret end,
       curve => Curve,
       fingerprint => fingerprint(Pub),
       generated => Generated}.
+
+%% Derive the public key from the secret. For hybrid keys the secret is
+%% `DHSec || KEMSec'; the KEM public key is embedded in the FIPS 203 secret
+%% key (ML-KEM-1024: bytes 1536..1568).
+%%
+%% HERRIE-1.2.1-TODO: Once herrie 1.2.1 is released, `herrie_keypair:pubkey/1'
+%% on a key pair created via `herrie_keypair:new/3' with the full secret may
+%% be sufficient. Verify whether the KEM public key extraction from the FIPS
+%% 203 form can be simplified. For now we extract it manually.
+public_from_secret({hybrid, DH, mlkem1024} = Type, Secret) ->
+    DhLen = herrie_crypto:dhlen(DH),
+    <<DhSec:DhLen/binary, KemSec/binary>> = Secret,
+    KemPub = binary:part(KemSec, 1536, 1568),
+    DhPub = herrie_keypair:pubkey(herrie_keypair:new(DH, DhSec, undefined)),
+    herrie_keypair:pubkey(
+      herrie_keypair:new(Type, Secret, <<DhPub/binary, KemPub/binary>>));
+public_from_secret(Curve, Secret) ->
+    herrie_keypair:pubkey(herrie_keypair:new(Curve, Secret, undefined)).
 
 read_key(Path) ->
     case file:read_link_info(Path) of
@@ -509,12 +540,12 @@ identity_curve(Token, Path) ->
     end.
 
 identity_secret(B64, Curve, Path) ->
-    DhLen = noisegate_curves:dhlen(Curve),
+    SecLen = noisegate_curves:seckey_len(Curve),
     case decode_key(B64) of
-        {ok, Secret} when byte_size(Secret) =:= DhLen ->
+        {ok, Secret} when byte_size(Secret) =:= SecLen ->
             {ok, Secret};
         {ok, _} ->
-            {error, {bad_key_length, Path, Curve, DhLen}};
+            {error, {bad_key_length, Path, Curve, SecLen}};
         error ->
             {error, {bad_key, Path}}
     end.
@@ -676,6 +707,29 @@ check_peer(Name, PublicKey, Opts) ->
                         true -> allowed;
                         false -> denied
                     end
+            end
+    end.
+
+%% Looks up the public key of a peer by name, using the same sources and
+%% curve filter as `check_peer/3'. Identical duplicate entries count as one.
+%% Two different keys for one name and key type give `ambiguous_peer_key'.
+-spec lookup_peer(binary(), opts()) -> {ok, binary()} | {error, unknown_peer | ambiguous_peer_key}.
+lookup_peer(Name, Opts) ->
+    Curve = opts_curve(Opts),
+    case valid_node_name(Name) of
+        false ->
+            {error, unknown_peer};
+        true ->
+            Entries = static_entries(Opts) ++ load_all(dirs_for(Opts)),
+            Keys = lists:usort([K || #{name := N, key := K, curve := C} <- Entries,
+                                     N =:= Name, C =:= Curve]),
+            case Keys of
+                [] ->
+                    {error, unknown_peer};
+                [Key] ->
+                    {ok, Key};
+                [_ | _] ->
+                    {error, ambiguous_peer_key}
             end
     end.
 

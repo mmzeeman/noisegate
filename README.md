@@ -24,14 +24,16 @@ framework](https://noiseprotocol.org/), giving the node-to-node channels of
 an Erlang cluster end-to-end encryption and mutual authentication.
 
 Each node owns a long-term key pair, generated and managed by `noisegate_keys`.
-A connection between two nodes starts with a three-flight Noise `XX`
-handshake, which exchanges and authenticates both identities: a node only
-accepts peers whose public keys appear in its authorized directory, and
-private keys never leave their node. The handshake header and the target
-node name are bound into the Noise prologue, so any tampering with either
-fails authentication. After the handshake, every distribution packet is
-framed and AEAD-encrypted by `noisegate_protocol`, with optional compression
-and padding and automatic rekeying.
+A connection between two nodes starts with a three-flight Noise `IK` or
+`hybridIK` handshake, which exchanges and authenticates both identities: a node
+only accepts peers whose public keys appear in its authorized directory, and
+private keys never leave their node. The initiator knows the responder's public
+key before connecting (looked up from the authorized directory). Flight 1
+includes replay protection: a fresh nonce, an encrypted timestamp, and a MAC
+(`Mac1`) derived from the responder's public key, all checked before any DH or
+KEM operation. After the handshake, every distribution packet is framed and
+AEAD-encrypted by `noisegate_protocol`, with optional compression and padding
+and automatic rekeying.
 
 Highlights:
 
@@ -110,12 +112,13 @@ fingerprint:
     # fingerprint SHA256:...
 
 The identity key is a Curve448 key by default; `--curve CURVE` generates
-keys for the other curves (`25519`, `P384`, `P521`, `BP384`, `BP512`). Without
-`--dir` the tool uses `$NOISEGATE_DIR`, then the user config directory.
-Repeat on bob, carol and dave with their own names and directories. Use
-`--no-generate` to create only the directories. To authorize a node on
-another machine, copy its `<Curve>_<Name>.pub` file into the authorized
-directory, or pass its printed authorized line to `add`.
+keys for other key types (`P384`, `448+MLKEM1024`, `P384+MLKEM1024`). Hybrid
+key types combine a DH key with an ML-KEM-1024 key and need OTP 28.1+ with
+OpenSSL 3.5+. Without `--dir` the tool uses `$NOISEGATE_DIR`, then the user
+config directory. Repeat on bob, carol and dave with their own names and
+directories. Use `--no-generate` to create only the directories. To authorize
+a node on another machine, copy its `<token>_<Name>.pub` file into the
+authorized directory, or pass its printed authorized line to `add`.
 
 ### 3. Exchange and install the public lines
 
@@ -295,7 +298,10 @@ Transport policy options include `chunk_size`, `padding`, `compression`,
 `rekey_after`, `max_packet`, `accept_compression`, and
 `max_bytes_without_rekey`. Carrier options are `handshake_timeout_ms` (5000),
 `suite` (`aesgcm_sha512_448`), `accept_suites` (cipher/hash combinations,
-default `aesgcm_sha512`), `max_pending` (64), and `send_timeout_ms` (30000).
+default `aesgcm_sha512`), `max_pending` (64), `send_timeout_ms` (30000),
+`clock_skew_ms` (120000, accepted clock difference for flight 1 timestamps),
+and `replay_cache_max` (10000, maximum replay cache entries). Nodes need
+synchronised clocks (NTP) for the timestamp check to work correctly.
 
 ## Configuration file
 
@@ -532,9 +538,9 @@ Usage: `noisegate_guests <command> [options]`. Global options:
     --dir DIR             node key directory (default: $NOISEGATE_DIR, then the user config dir/NodeName)
     --authorized-dir DIR  authorized directory, repeatable; `add` writes to the first one
     --node NAME           this node's name (needed for the default directories)
-    --curve CURVE         curve of the key: 25519, 448, P384, P521, BP384 or BP512
-                          (default: 448); curves other than 25519 and 448 are
-                          herrie-specific, not standard Noise DH functions
+    --curve CURVE         key type: 448, P384, 448+MLKEM1024 or P384+MLKEM1024
+                          (default: 448); hybrid types need OTP 28.1+ with
+                          OpenSSL 3.5+ for ML-KEM
     -q, --quiet           only print errors and the primary result value
     -h, --help
 
@@ -651,62 +657,69 @@ load-dependent; compare runs on an otherwise idle host.
 
 ## Noise handshake protocol
 
-The handshake uses the Noise `XX` pattern. The `noisegate_protocol` module
-defines the framing around the raw Noise handshake messages; it does not
-parse or modify those messages. Integers in the wire format are unsigned and
-big-endian.
+The handshake uses the Noise `IK` or `hybridIK` pattern. The
+`noisegate_protocol` module defines the framing around the raw Noise handshake
+messages. Integers in the wire format are unsigned and big-endian.
 
-The initiator chooses one suite and sends flight 1:
-
-```erlang
-<<"NSGT", 1:8, SuiteId:8, Msg1Len:16, Msg1:Msg1Len/binary>>
-```
-
-For XX with an empty first-message payload, `Msg1` is the ephemeral public
-key; its length is the `dhpklen` of the suite's curve (32 bytes for Curve25519,
-56 for Curve448, 97 for P384 and BP384, 133 for P521 and 129 for BP512). The
-8-byte hello header is the prefix through `Msg1Len`. The
-initiator and responder both include that exact header and the target node
-name in the Noise prologue:
+The initiator looks up the responder's public key from its authorized
+directory **before** sending anything. It then sends flight 1:
 
 ```erlang
-<<"noisegate/1", 0, HelloHeader:8/binary,
-  TargetNameLen:16, TargetName/binary>>
+<<"NSGT", 2:8, SuiteId:8, Msg1Len:16,       %% 8-byte header
+  Nonce:16/binary,                           %% fresh random nonce
+  EncTimestamp:8/binary,                     %% encrypted Unix time (ms)
+  Mac1:16/binary,                            %% MAC over the flight
+  Msg1:Msg1Len/binary>>                      %% Noise message 1
 ```
 
-The target name is a validated node name (3–255 bytes). Binding the header and
-target into the prologue makes a change to either fail Noise authentication.
+`EncTimestamp` is the Unix time in milliseconds XORed with a mask derived
+from the responder's public key and the nonce. `Mac1` is the first 16 bytes
+of HMAC-SHA256 keyed by a hash of the responder's public key, over the header,
+nonce, encrypted timestamp and Msg1. The responder verifies `Mac1`, recovers
+the timestamp, checks it against `clock_skew_ms`, and claims the `Mac1` in a
+replay cache — all before any DH or KEM operation.
 
-The responder replies with flight 2:
+The Noise prologue binds the header, nonce, encrypted timestamp and target
+name:
 
 ```erlang
-<<"NSGT", 1:8, Status:8, Msg2Len:16, Msg2:Msg2Len/binary>>
+<<"noisegate/2", 0, Header:8/binary, Nonce:16/binary,
+  EncTimestamp:8/binary, TargetNameLen:16, TargetName/binary, SuiteId:8>>
 ```
 
-Status `0` means success and carries the responder's raw Noise message 2.
-Status `1` or `2` means rejection and has a zero message length. The
-initiator sends flight 3 as a two-byte length followed by the raw Noise
-message:
+The responder replies with flight 2 (empty Noise payload):
 
 ```erlang
-<<Msg3Len:16, Msg3:Msg3Len/binary>>
+<<"NSGT", 2:8, 0:8, Msg2Len:16, Msg2:Msg2Len/binary>>
 ```
+
+Status `1` or `2` in the header means rejection (unsupported version or
+suite) and has a zero message length.
+
+The initiator sends flight 3 as key confirmation:
+
+```erlang
+<<16:16, Tag:16/binary>>
+```
+
+where `Tag` is the encryption of `<<"noisegate/2 confirm">>` with an empty
+payload using the handshake cipher state. The responder returns success only
+after this tag decrypts, preventing replayed flight 1 messages from
+establishing a connection.
 
 The node name is encoded as `<<NameLen:16, Name/binary>>` inside the Noise
-payloads of messages 2 and 3.
+payload of message 1.
 
-| Suite ID | Noise protocol name | Setting atom |
-|---:|---|---|
-| 1 | `Noise_XX_25519_ChaChaPoly_BLAKE2b` | `chachapoly_blake2b` |
-| 2 | `Noise_XX_25519_AESGCM_SHA512` | `aesgcm_sha512` |
-| 3 | `Noise_XX_25519_AESGCM_SHA256` | `aesgcm_sha256` |
-| 4 | `Noise_XX_25519_AESGCM_BLAKE2b` | `aesgcm_blake2b` |
-| 5 | `Noise_XX_448_AESGCM_SHA512` | `aesgcm_sha512_448` (default) |
-| 6 | `Noise_XX_448_ChaChaPoly_BLAKE2b` | `chachapoly_blake2b_448` |
-| 7 | `Noise_XX_448_AESGCM_BLAKE2b` | `aesgcm_blake2b_448` |
-| 8 | `Noise_XX_P384_AESGCM_SHA512` | `aesgcm_sha512_p384` |
-| 9 | `Noise_XX_P384_ChaChaPoly_BLAKE2b` | `chachapoly_blake2b_p384` |
-| 10 | `Noise_XX_P384_AESGCM_BLAKE2b` | `aesgcm_blake2b_p384` |
+| Suite ID | Pattern | Noise protocol name | Setting atom |
+|---:|---|---|---|
+| 5 | IK | `Noise_IK_448_AESGCM_SHA512` | `aesgcm_sha512_448` (default) |
+| 6 | IK | `Noise_IK_448_ChaChaPoly_BLAKE2b` | `chachapoly_blake2b_448` |
+| 8 | IK | `Noise_IK_P384_AESGCM_SHA512` | `aesgcm_sha512_p384` |
+| 9 | IK | `Noise_IK_P384_ChaChaPoly_BLAKE2b` | `chachapoly_blake2b_p384` |
+| 20 | hybridIK | `Noise_hybridIK_448+MLKEM1024_AESGCM_SHA512` | `aesgcm_sha512_448_mlkem1024` |
+| 21 | hybridIK | `Noise_hybridIK_448+MLKEM1024_ChaChaPoly_BLAKE2b` | `chachapoly_blake2b_448_mlkem1024` |
+| 22 | hybridIK | `Noise_hybridIK_P384+MLKEM1024_AESGCM_SHA512` | `aesgcm_sha512_p384_mlkem1024` |
+| 23 | hybridIK | `Noise_hybridIK_P384+MLKEM1024_ChaChaPoly_BLAKE2b` | `chachapoly_blake2b_p384_mlkem1024` |
 | 11 | `Noise_XX_P521_AESGCM_SHA512` | `aesgcm_sha512_p521` |
 | 12 | `Noise_XX_P521_ChaChaPoly_BLAKE2b` | `chachapoly_blake2b_p521` |
 | 13 | `Noise_XX_P521_AESGCM_BLAKE2b` | `aesgcm_blake2b_p521` |
@@ -829,9 +842,11 @@ curve can neither connect nor be authorized.
 handshake on a connected `gen_tcp` socket. `Keys` is the map returned by
 `noisegate_keys:load_or_generate/2`. Initiator options require `own_name`;
 `suite` defaults to `aesgcm_sha512_448`, while responder `accept_suites` defaults
-to `[aesgcm_sha512]`. `handshake_timeout_ms` defaults to 5000 and
-`max_pending` defaults to 64. Other key-authorization options are passed to
-`noisegate_keys:check_peer/3`.
+to `[aesgcm_sha512]`. `handshake_timeout_ms` defaults to 5000, `max_pending`
+defaults to 64, `clock_skew_ms` defaults to 120000, and `replay_cache_max`
+defaults to 10000. The initiator looks up the responder's public key via
+`noisegate_keys:lookup_peer/2` before sending anything. Other
+key-authorization options are passed to `noisegate_keys:check_peer/3`.
 
 Success returns `#{send := SendCipherState, recv := RecvCipherState,
 remote_name := RemoteName, remote_key := RemotePublicKey, suite := Suite}`.

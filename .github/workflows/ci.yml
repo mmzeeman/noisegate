@@ -20,3 +20,20 @@ jobs:
       - run: rebar3 eunit
       - run: rebar3 ct
       - run: rebar3 dialyzer
+
+  test-mlkem:
+    runs-on: ubuntu-latest
+    env:
+      NOISEGATE_REQUIRE_MLKEM: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: erlef/setup-beam@v1
+        with:
+          otp-version: "28"
+          rebar3-version: "3"
+      - name: Verify ML-KEM support
+        run: |
+          erl -noshell -eval 'case crypto:supports(kems) of [] -> halt(1); Kems -> io:format("KEMs: ~p~n", [Kems]) end, halt().'
+      - run: rebar3 eunit
+      - run: rebar3 ct
+      - run: rebar3 dialyzer
