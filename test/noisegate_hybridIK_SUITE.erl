@@ -198,7 +198,7 @@ wrong_responder_key(Config) ->
     try
         IOpts = initiator_opts(IName, IAuth, Suite),
         ROpts = responder_opts(RName, RAuth, Suite),
-        {Pid, Listen, Port} = start_responder(RName, RKeys, ROpts),
+        {_Pid, Listen, Port} = start_responder(RName, RKeys, ROpts),
         {ok, Socket} = connect(Port),
         %% The initiator looks up the wrong key, so the handshake fails
         Result = noisegate_hs:initiate(Socket, RName, IKeys, IOpts),
