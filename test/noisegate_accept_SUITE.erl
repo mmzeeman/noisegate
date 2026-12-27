@@ -264,7 +264,7 @@ require_mlkem() ->
     Supported = try crypto:supports(kems) of
                     Kems -> lists:member(mlkem1024, Kems)
                 catch
-                    error:badarg -> false
+                    exit:function_clause -> false
                 end,
     case Supported of
         true -> ok;
