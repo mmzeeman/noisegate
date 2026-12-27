@@ -216,8 +216,11 @@ wrong_responder_key(Config) ->
 %%%
 
 mlkem_supported() ->
-    Kems = crypto:supports(kems),
-    lists:member(mlkem1024, Kems).
+    try crypto:supports(kems) of
+        Kems -> lists:member(mlkem1024, Kems)
+    catch
+        error:badarg -> false
+    end.
 
 require_mlkem() ->
     case mlkem_supported() of

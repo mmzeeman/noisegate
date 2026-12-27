@@ -261,7 +261,12 @@ new_pair(dh448) -> crypto:generate_key(ecdh, x448);
 new_pair(dhp384) -> crypto:generate_key(ecdh, secp384r1).
 
 require_mlkem() ->
-    case lists:member(mlkem1024, crypto:supports(kems)) of
+    Supported = try crypto:supports(kems) of
+                    Kems -> lists:member(mlkem1024, Kems)
+                catch
+                    error:badarg -> false
+                end,
+    case Supported of
         true -> ok;
         false -> ct:skip("ML-KEM-1024 not supported")
     end.
