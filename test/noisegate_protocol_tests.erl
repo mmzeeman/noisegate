@@ -97,19 +97,19 @@ prologue_vector_test() ->
     Expected = <<"noisegate/2", 0, Header/binary, Nonce/binary, EncTs/binary,
                  0, 8, "bob@host", 5:8>>,
     ?assertEqual(Expected,
-                 noisegate_protocol:prologue(Header, Nonce, EncTs, <<"bob@host">>, 5, 0)).
+                 noisegate_protocol:prologue(Header, Nonce, EncTs, <<"bob@host">>, 5)).
 
 prologue_binds_header_and_target_test() ->
     Header = noisegate_protocol:hello_header(5, 100),
     Nonce = <<1:128>>,
     EncTs = <<2:64>>,
     Target = <<"bob@host">>,
-    Prologue = noisegate_protocol:prologue(Header, Nonce, EncTs, Target, 5, 0),
+    Prologue = noisegate_protocol:prologue(Header, Nonce, EncTs, Target, 5),
     [?assertNotEqual(Prologue,
-                     noisegate_protocol:prologue(flip_byte(Header, Index), Nonce, EncTs, Target, 5, 0))
+                     noisegate_protocol:prologue(flip_byte(Header, Index), Nonce, EncTs, Target, 5))
      || Index <- lists:seq(0, 7)],
     [?assertNotEqual(Prologue,
-                     noisegate_protocol:prologue(Header, Nonce, EncTs, flip_byte(Target, Index), 5, 0))
+                     noisegate_protocol:prologue(Header, Nonce, EncTs, flip_byte(Target, Index), 5))
      || Index <- lists:seq(0, byte_size(Target) - 1)].
 
 wire_frames_test() ->

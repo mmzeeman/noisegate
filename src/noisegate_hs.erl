@@ -127,8 +127,7 @@ do_initiate(Socket, TargetName, Keys, Opts, Deadline, Suite, ResponderPub) ->
     NameLen = byte_size(OwnName),
     Msg1Len = noisegate_protocol:msg1_length_for_name(Suite, NameLen),
     Header = noisegate_protocol:hello_header(SuiteId, Msg1Len),
-    Prologue = noisegate_protocol:prologue(Header, Nonce, EncTimestamp,
-                                           TargetName, SuiteId, 0),
+    Prologue = noisegate_protocol:prologue(Header, Nonce, EncTimestamp, TargetName, SuiteId),
     case handshake_state(Suite, Prologue, Keys, initiator, ResponderPub) of
         {ok, State0} ->
             Payload = noisegate_protocol:encode_name(OwnName),
@@ -140,8 +139,7 @@ do_initiate(Socket, TargetName, Keys, Opts, Deadline, Suite, ResponderPub) ->
                                 Mac1/binary, Msg1/binary>>,
                     case gen_tcp:send(Socket, Flight1) of
                         ok ->
-                            initiate_flight2(Socket, TargetName, Keys, Opts,
-                                             Deadline, Suite, State1, ResponderPub);
+                            initiate_flight2(Socket, TargetName, Deadline, Suite, State1);
                         {error, Reason} ->
                             {error, Reason}
                     end;
@@ -156,19 +154,17 @@ do_initiate(Socket, TargetName, Keys, Opts, Deadline, Suite, ResponderPub) ->
             {error, bad_keys}
     end.
 
-initiate_flight2(Socket, TargetName, Keys, _Opts, Deadline, Suite, State1, ResponderPub) ->
+initiate_flight2(Socket, TargetName, Deadline, Suite, State) ->
     case read_exact(Socket, 8, Deadline) of
         {ok, ReplyHeader} ->
             case noisegate_protocol:parse_reply_header(ReplyHeader, Suite) of
                 {ok, Msg2Len} ->
                     case read_exact(Socket, Msg2Len, Deadline) of
                         {ok, Msg2} ->
-                            case herrie:step_handshake(State1, {rcvd, Msg2}) of
-                                {ok, rcvd, <<>>, State2} ->
-                                    initiate_flight3(Socket, TargetName, Keys,
-                                                     Deadline, Suite, State2,
-                                                     ResponderPub);
-                                {ok, rcvd, _Unexpected, _State2} ->
+                            case herrie:step_handshake(State, {rcvd, Msg2}) of
+                                {ok, rcvd, <<>>, State1} ->
+                                    initiate_flight3(Socket, TargetName, Suite, State1);
+                                {ok, rcvd, _Unexpected, _State1} ->
                                     {error, handshake_failed};
                                 {error, _} ->
                                     {error, handshake_failed}
@@ -183,11 +179,11 @@ initiate_flight2(Socket, TargetName, Keys, _Opts, Deadline, Suite, State1, Respo
             Error
     end.
 
-initiate_flight3(Socket, TargetName, _Keys, _Deadline, Suite, State2, _ResponderPub) ->
+initiate_flight3(Socket, TargetName, Suite, State) ->
     %% The initiator sends the confirmation tag (flight 3).
     %% Finalize the handshake to get the cipher states, then use the send
     %% cipher state to encrypt the confirmation.
-    case herrie_hs_state:finalize(State2) of
+    case herrie_hs_state:finalize(State) of
         {ok, Split} ->
             SendCS = maps:get(tx, Split),
             case herrie_cipher_state:encrypt_with_ad(SendCS, ?CONFIRM_AD, <<>>) of
@@ -195,7 +191,7 @@ initiate_flight3(Socket, TargetName, _Keys, _Deadline, Suite, State2, _Responder
                     Frame = noisegate_protocol:confirm_frame(Tag),
                     case gen_tcp:send(Socket, Frame) of
                         ok ->
-                            RemoteKey = remote_public_key(State2),
+                            RemoteKey = remote_public_key(State),
                             {ok, result(Split, TargetName, RemoteKey, Suite)};
                         {error, Reason} ->
                             {error, Reason}
@@ -331,7 +327,7 @@ respond_verify(Socket, HelloHeader, Nonce, EncTimestamp, Mac1, Msg1,
                             respond_handshake_1(Socket, HelloHeader, Nonce,
                                                 EncTimestamp, Msg1, OwnName,
                                                 Suite, Keys, Opts, Deadline,
-                                                Mac1, Timestamp);
+                                                Mac1);
                         {error, _} = Error ->
                             Error
                     end
@@ -349,10 +345,9 @@ claim_replay(Opts, Mac1, Timestamp, Now) ->
     end.
 
 respond_handshake_1(Socket, HelloHeader, Nonce, EncTimestamp, Msg1,
-                    OwnName, Suite, Keys, Opts, Deadline, Mac1, Timestamp) ->
+                    OwnName, Suite, Keys, Opts, Deadline, Mac1) ->
     SuiteId = noisegate_protocol:suite_id(Suite),
-    Prologue = noisegate_protocol:prologue(HelloHeader, Nonce, EncTimestamp,
-                                           OwnName, SuiteId, 0),
+    Prologue = noisegate_protocol:prologue(HelloHeader, Nonce, EncTimestamp, OwnName, SuiteId),
     case handshake_state(Suite, Prologue, Keys, responder, undefined) of
         {ok, State0} ->
             try
@@ -365,9 +360,7 @@ respond_handshake_1(Socket, HelloHeader, Nonce, EncTimestamp, Msg1,
                                 RemoteKey = remote_public_key(State1),
                                 case noisegate_keys:check_peer(RemoteName, RemoteKey, Opts1) of
                                     allowed ->
-                                        respond_send_msg2(Socket, OwnName, Suite,
-                                                          State1, Opts, Deadline,
-                                                          Mac1, Timestamp, RemoteName);
+                                        respond_send_msg2(Socket, Suite, State1, Opts, Deadline, Mac1, RemoteName);
                                     Reason ->
                                         release_replay(Opts, Mac1),
                                         log_peer_rejection(RemoteName, RemoteKey, Curve, Reason),
@@ -395,13 +388,12 @@ release_replay(Opts, Mac1) ->
     Handle = maps:get(replay_handle, Opts, undefined),
     noisegate_replay:release(Handle, Mac1).
 
-respond_send_msg2(Socket, _OwnName, Suite, State1, Opts, Deadline, Mac1, Timestamp, RemoteName) ->
+respond_send_msg2(Socket, Suite, State1, Opts, Deadline, Mac1, RemoteName) ->
     case herrie:step_handshake(State1, {send, <<>>}) of
         {ok, send, Msg2, State2} ->
             case gen_tcp:send(Socket, noisegate_protocol:reply_ok(Msg2)) of
                 ok ->
-                    respond_flight3(Socket, Suite, State2, Opts, Deadline,
-                                    Mac1, Timestamp, RemoteName);
+                    respond_flight3(Socket, Suite, State2, Opts, Deadline, Mac1, RemoteName);
                 {error, Reason} ->
                     release_replay(Opts, Mac1),
                     {error, Reason}
@@ -411,7 +403,7 @@ respond_send_msg2(Socket, _OwnName, Suite, State1, Opts, Deadline, Mac1, Timesta
             {error, handshake_failed}
     end.
 
-respond_flight3(Socket, Suite, State2, Opts, Deadline, Mac1, _Timestamp, RemoteName) ->
+respond_flight3(Socket, Suite, State2, Opts, Deadline, Mac1, RemoteName) ->
     %% Read the 18-byte confirmation frame from the initiator.
     case read_exact(Socket, 18, Deadline) of
         {ok, <<16:16, Tag:16/binary>>} ->

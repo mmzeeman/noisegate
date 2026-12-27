@@ -167,7 +167,7 @@ wrong_responder_key(Config) ->
     try
         IOpts = initiator_opts(IName, IAuth, aesgcm_sha512_448),
         ROpts = responder_opts(RName, RAuth, aesgcm_sha512_448),
-        {Pid, Listen, Port} = start_responder(RName, RKeys, ROpts),
+        {_Pid, Listen, Port} = start_responder(RName, RKeys, ROpts),
         {ok, Socket} = connect(Port),
         ?assertMatch({error, _}, noisegate_hs:initiate(Socket, RName, IKeys, IOpts)),
         gen_tcp:close(Listen)

@@ -32,7 +32,7 @@
     reply_ok/1,
     reply_reject/1,
     confirm_frame/1,
-    prologue/6,
+    prologue/5,
     encode_name/1,
     decode_name/1,
     noise_name/1,
@@ -334,8 +334,8 @@ reply_reject(Status) when Status =:= 1; Status =:= 2 ->
 confirm_frame(Tag) when is_binary(Tag), byte_size(Tag) =:= 16 ->
     <<16:16, Tag/binary>>.
 
--spec prologue(binary(), binary(), binary(), binary(), integer(), binary()) -> binary().
-prologue(<<_:?HELLO_HEADER_SIZE/binary>> = Header, Nonce, EncTimestamp, Target, SuiteId, _Reserved)
+-spec prologue(binary(), binary(), binary(), binary(), integer()) -> binary().
+prologue(<<_:?HELLO_HEADER_SIZE/binary>> = Header, Nonce, EncTimestamp, Target, SuiteId)
   when is_binary(Target),
        byte_size(Target) >= ?MIN_NAME_LENGTH, byte_size(Target) =< ?MAX_NAME_LENGTH ->
     <<"noisegate/2", 0, Header/binary, Nonce/binary, EncTimestamp/binary,
