@@ -720,15 +720,6 @@ payload of message 1.
 | 21 | hybridIK | `Noise_hybridIK_448+MLKEM1024_ChaChaPoly_BLAKE2b` | `chachapoly_blake2b_448_mlkem1024` |
 | 22 | hybridIK | `Noise_hybridIK_P384+MLKEM1024_AESGCM_SHA512` | `aesgcm_sha512_p384_mlkem1024` |
 | 23 | hybridIK | `Noise_hybridIK_P384+MLKEM1024_ChaChaPoly_BLAKE2b` | `chachapoly_blake2b_p384_mlkem1024` |
-| 11 | `Noise_XX_P521_AESGCM_SHA512` | `aesgcm_sha512_p521` |
-| 12 | `Noise_XX_P521_ChaChaPoly_BLAKE2b` | `chachapoly_blake2b_p521` |
-| 13 | `Noise_XX_P521_AESGCM_BLAKE2b` | `aesgcm_blake2b_p521` |
-| 14 | `Noise_XX_BP384_AESGCM_SHA512` | `aesgcm_sha512_bp384` |
-| 15 | `Noise_XX_BP384_ChaChaPoly_BLAKE2b` | `chachapoly_blake2b_bp384` |
-| 16 | `Noise_XX_BP384_AESGCM_BLAKE2b` | `aesgcm_blake2b_bp384` |
-| 17 | `Noise_XX_BP512_AESGCM_SHA512` | `aesgcm_sha512_bp512` |
-| 18 | `Noise_XX_BP512_ChaChaPoly_BLAKE2b` | `chachapoly_blake2b_bp512` |
-| 19 | `Noise_XX_BP512_AESGCM_BLAKE2b` | `aesgcm_blake2b_bp512` |
 
 The curves `448`, `P384`, `P521`, `BP384` and `BP512` are **not** standard
 Noise DH functions. They are specific to
