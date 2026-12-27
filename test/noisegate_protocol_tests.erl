@@ -36,29 +36,26 @@ suite_curves_test_() ->
 noise_names_test_() ->
     [{atom_to_list(Suite), ?_assertEqual(Name, noisegate_protocol:noise_name(Suite))}
      || {Suite, Name} <- [
-                          {aesgcm_sha512_448, <<"Noise_IK_448_AESGCM_SHA512">>},
-                          {chachapoly_blake2b_448, <<"Noise_IK_448_ChaChaPoly_BLAKE2b">>},
-                          {aesgcm_sha512_p384, <<"Noise_IK_P384_AESGCM_SHA512">>},
-                          {chachapoly_blake2b_p384, <<"Noise_IK_P384_ChaChaPoly_BLAKE2b">>},
-                          {aesgcm_sha512_448_mlkem1024,
-                           <<"Noise_hybridIK_448+MLKEM1024_AESGCM_SHA512">>},
-                          {chachapoly_blake2b_448_mlkem1024,
-                           <<"Noise_hybridIK_448+MLKEM1024_ChaChaPoly_BLAKE2b">>},
-                          {aesgcm_sha512_p384_mlkem1024,
-                           <<"Noise_hybridIK_P384+MLKEM1024_AESGCM_SHA512">>},
-                          {chachapoly_blake2b_p384_mlkem1024,
-                           <<"Noise_hybridIK_P384+MLKEM1024_ChaChaPoly_BLAKE2b">>}
+                          {aesgcm_sha512_448,                <<"Noise_IK_448_AESGCM_SHA512">>},
+                          {chachapoly_blake2b_448,           <<"Noise_IK_448_ChaChaPoly_BLAKE2b">>},
+                          {aesgcm_sha512_p384,               <<"Noise_IK_P384_AESGCM_SHA512">>},
+                          {chachapoly_blake2b_p384,          <<"Noise_IK_P384_ChaChaPoly_BLAKE2b">>},
+                          {aesgcm_sha512_448_mlkem1024,      <<"Noise_hybridIK_448+MLKEM1024_AESGCM_SHA512">>},
+                          {chachapoly_blake2b_448_mlkem1024, <<"Noise_hybridIK_448+MLKEM1024_ChaChaPoly_BLAKE2b">>},
+                          {aesgcm_sha512_p384_mlkem1024,     <<"Noise_hybridIK_P384+MLKEM1024_AESGCM_SHA512">>},
+                          {chachapoly_blake2b_p384_mlkem1024,<<"Noise_hybridIK_P384+MLKEM1024_ChaChaPoly_BLAKE2b">>}
                          ]].
 
-hello_roundtrip_test_() ->
+hello_header_roundtrip_test_() ->
     [?_test(begin
                 Id = noisegate_protocol:suite_id(Suite),
-                {Min, Max} = noisegate_protocol:msg1_length_range(Suite),
-                Msg1Len = Min,
-                Msg1 = binary:copy(<<Id>>, Msg1Len),
-                Header = noisegate_protocol:hello_header(Id, Msg1Len),
-                ?assertEqual({ok, Suite, Msg1Len},
-                             noisegate_protocol:parse_hello_header(Header))
+                {Msg1Len, Msg2Len} = noisegate_protocol:msg1_length_range(Suite),
+
+                Header1 = noisegate_protocol:hello_header(Id, Msg1Len),
+                ?assertEqual({ok, Suite, Msg1Len}, noisegate_protocol:parse_hello_header(Header1)),
+
+                Header2 = noisegate_protocol:hello_header(Id, Msg2Len),
+                ?assertEqual({ok, Suite, Msg2Len}, noisegate_protocol:parse_hello_header(Header2))
             end) || Suite <- noisegate_protocol:known_suites()].
 
 unknown_suite_test_() ->

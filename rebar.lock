@@ -1,4 +1,8 @@
-[{<<"herrie">>,
-  {git,"https://github.com/mmzeeman/herrie",
-       {ref,"b902d7aa1e8955c1e92299cf3ad3a4b3717b1463"}},
-  0}].
+{"1.2.0",
+[{<<"herrie">>,{pkg,<<"herrie">>,<<"1.2.3">>},0}]}.
+[
+{pkg_hash,[
+ {<<"herrie">>, <<"202B364847311F2C0C88E7233E2E8E31DFDFE0FBA8C8278780193D60D054B0D9">>}]},
+{pkg_hash_ext,[
+ {<<"herrie">>, <<"87D5CE0C0AFC66F983257626AFB090F512F57A2A2790F705D0A1EBF7164CA148">>}]}
+].
