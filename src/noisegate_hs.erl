@@ -183,24 +183,16 @@ initiate_flight3(Socket, TargetName, Suite, State) ->
     %% The initiator sends the confirmation tag (flight 3).
     %% Finalize the handshake to get the cipher states, then use the send
     %% cipher state to encrypt the confirmation.
-    case herrie_hs_state:finalize(State) of
-        {ok, Split} ->
-            SendCS = maps:get(tx, Split),
-            case herrie_cipher_state:encrypt_with_ad(SendCS, ?CONFIRM_AD, <<>>) of
-                {ok, _CS1, Tag} ->
-                    Frame = noisegate_protocol:confirm_frame(Tag),
-                    case gen_tcp:send(Socket, Frame) of
-                        ok ->
-                            RemoteKey = remote_public_key(State),
-                            {ok, result(Split, TargetName, RemoteKey, Suite)};
-                        {error, Reason} ->
-                            {error, Reason}
-                    end;
-                {error, _} ->
-                    {error, handshake_failed}
-            end;
-        {error, _} ->
-            {error, handshake_failed}
+    {ok, Split} = herrie_hs_state:finalize(State),
+    SendCS = maps:get(tx, Split),
+    {ok, _CS1, Tag} = herrie_cipher_state:encrypt_with_ad(SendCS, ?CONFIRM_AD, <<>>),
+    Frame = noisegate_protocol:confirm_frame(Tag),
+    case gen_tcp:send(Socket, Frame) of
+        ok ->
+            RemoteKey = remote_public_key(State),
+            {ok, result(Split, TargetName, RemoteKey, Suite)};
+        {error, Reason} ->
+            {error, Reason}
     end.
 
 %%
@@ -410,18 +402,13 @@ respond_flight3(Socket, Suite, State2, Opts, Deadline, Mac1, RemoteName) ->
             %% Verify the confirmation tag using the receive cipher state.
             %% The initiator encrypted with its send CS, which is the
             %% responder's receive CS after split.
-            case herrie_hs_state:finalize(State2) of
-                {ok, Split} ->
-                    RecvCS = maps:get(rx, Split),
-                    case herrie_cipher_state:decrypt_with_ad(RecvCS, ?CONFIRM_AD, Tag) of
-                        {ok, _CS1, <<>>} ->
-                            RemoteKey = remote_public_key(State2),
-                            {ok, result(Split, RemoteName, RemoteKey, Suite)};
-                        _ ->
-                            release_replay(Opts, Mac1),
-                            {error, handshake_failed}
-                    end;
-                {error, _} ->
+            {ok, Split} = herrie_hs_state:finalize(State2),
+            RecvCS = maps:get(rx, Split),
+            case herrie_cipher_state:decrypt_with_ad(RecvCS, ?CONFIRM_AD, Tag) of
+                {ok, _CS1, <<>>} ->
+                    RemoteKey = remote_public_key(State2),
+                    {ok, result(Split, RemoteName, RemoteKey, Suite)};
+                _ ->
                     release_replay(Opts, Mac1),
                     {error, handshake_failed}
             end;
