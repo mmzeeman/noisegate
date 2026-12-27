@@ -22,9 +22,10 @@
 %%       file and both key types, never silently skipped
 %%   R9  no refusal or error output contains private key material
 %%
-%% The matrix runs once per classic key type (dh448, dhp384) as the responder
-%% key type. The accept lists rotate so every cipher/hash combination is
-%% accepted at least once and refused at least once across the matrix.
+%% The matrix runs once per classic key type (dh448, dhp384) and hybrid key
+%% type as the responder key type. The accept lists rotate so every
+%% cipher/hash combination is accepted at least once and refused at least once
+%% across each matrix.
 -module(noisegate_accept_SUITE).
 
 -include_lib("common_test/include/ct.hrl").
@@ -32,6 +33,7 @@
 
 -export([all/0, init_per_suite/1, end_per_suite/1]).
 -export([accept_matrix_dh448_test/1, accept_matrix_dhp384_test/1,
+         accept_matrix_hybrid_test/1,
          refusal_precedes_key_work_test/1, refusal_is_bounded_test/1,
          foreign_authorized_key_startup_test/1,
          suite_curve_mismatch_startup_test/1,
@@ -43,6 +45,7 @@
 
 all() ->
     [accept_matrix_dh448_test, accept_matrix_dhp384_test,
+     accept_matrix_hybrid_test,
      refusal_precedes_key_work_test, refusal_is_bounded_test,
      foreign_authorized_key_startup_test,
      suite_curve_mismatch_startup_test,
@@ -62,18 +65,29 @@ end_per_suite(Config) ->
 %% whole matrix, every combination is accepted at least once and refused at
 %% least once.
 accept_list(dh448) -> [aesgcm_sha512, chachapoly_blake2b];
-accept_list(dhp384) -> [chachapoly_blake2b, aesgcm_sha512].
+accept_list(dhp384) -> [chachapoly_blake2b, aesgcm_sha512];
+accept_list({hybrid, _, mlkem1024}) ->
+    [aesgcm_sha512, chachapoly_blake2b].
 
 %% The cipher/hash combinations available on each key type.
 curve_combos(dh448) -> [aesgcm_sha512, chachapoly_blake2b];
-curve_combos(dhp384) -> [aesgcm_sha512, chachapoly_blake2b].
+curve_combos(dhp384) -> [aesgcm_sha512, chachapoly_blake2b];
+curve_combos({hybrid, _, mlkem1024}) ->
+    [aesgcm_sha512, chachapoly_blake2b].
 
 %% The foreign key type offered to this node key type.
 foreign_curve(dh448) -> dhp384;
-foreign_curve(dhp384) -> dh448.
+foreign_curve(dhp384) -> dh448;
+foreign_curve({hybrid, dh448, mlkem1024}) -> {hybrid, dhp384, mlkem1024};
+foreign_curve({hybrid, dhp384, mlkem1024}) -> {hybrid, dh448, mlkem1024}.
 
 accept_matrix_dh448_test(Config) -> run_matrix(dh448, Config).
 accept_matrix_dhp384_test(Config) -> run_matrix(dhp384, Config).
+
+accept_matrix_hybrid_test(Config) ->
+    require_mlkem(),
+    run_matrix({hybrid, dh448, mlkem1024}, Config),
+    run_matrix({hybrid, dhp384, mlkem1024}, Config).
 
 run_matrix(Curve, Config) ->
     Root = ?config(root, Config),
@@ -105,8 +119,10 @@ run_matrix(Curve, Config) ->
         ForeignIAuth = filename:join([Root, "init_foreign_" ++ ForeignTag, "authorized.d"]),
         %% The initiator needs a foreign-curve public key for the responder name
         %% to look up before it can send the offer.
-        {ForeignRPub, _} = new_pair(ForeignCurve),
-        {ok, _} = noisegate_keys:add_peer(RName, ForeignRPub,
+        ForeignRKeys = identity(Root, "resp_foreign_" ++ ForeignTag,
+                                RName, ForeignCurve),
+        {ok, _} = noisegate_keys:add_peer(RName,
+                                           noisegate_keys:public(ForeignRKeys),
                                            #{authorized_dirs => [ForeignIAuth],
                                              node_name => RName, curve => ForeignCurve}),
         run_refuse_row(Curve, ForeignCurve, ForeignSuite, RName, IName,
@@ -114,6 +130,8 @@ run_matrix(Curve, Config) ->
     after
         file:del_dir_r(filename:join(Root, "resp_" ++ Tag)),
         file:del_dir_r(filename:join(Root, "init_" ++ Tag)),
+        file:del_dir_r(filename:join(Root, "resp_foreign_" ++
+                                     noisegate_curves:token(foreign_curve(Curve)))),
         file:del_dir_r(filename:join(Root, "init_foreign_" ++ noisegate_curves:token(foreign_curve(Curve))))
     end,
     ok.
@@ -241,6 +259,12 @@ add_peer(Name, Public, AuthDir, Curve) ->
 
 new_pair(dh448) -> crypto:generate_key(ecdh, x448);
 new_pair(dhp384) -> crypto:generate_key(ecdh, secp384r1).
+
+require_mlkem() ->
+    case lists:member(mlkem1024, crypto:supports(kems)) of
+        true -> ok;
+        false -> ct:skip("ML-KEM-1024 not supported")
+    end.
 
 start_responder(Name, Keys, Opts) ->
     {ok, Listen} = gen_tcp:listen(0, [binary, {packet, 0}, {active, false},

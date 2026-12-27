@@ -6,7 +6,8 @@
 -export([all/0, init_per_suite/1, end_per_suite/1,
          init_per_testcase/2, end_per_testcase/2]).
 -export([distribution_roundtrip/1, large_transfer_and_full_duplex/1,
-         unauthorized_and_name_binding/1, supported_suites/1, rekey/1,
+         unauthorized_and_name_binding/1, supported_suites/1,
+         hybrid_distribution_roundtrip/1, rekey/1,
          idle_disconnect_reconnect_and_revocation/1, max_pending/1,
          wrong_distribution_protocol/1, logs_do_not_contain_secret_key/1,
          config_restart/1, isolated_settings/1, live_settings/1,
@@ -21,7 +22,8 @@
 
 all() ->
     [distribution_roundtrip, large_transfer_and_full_duplex,
-     unauthorized_and_name_binding, supported_suites, rekey,
+     unauthorized_and_name_binding, supported_suites,
+     hybrid_distribution_roundtrip, rekey,
      idle_disconnect_reconnect_and_revocation, max_pending,
      wrong_distribution_protocol, logs_do_not_contain_secret_key,
      config_restart, isolated_settings, live_settings,
@@ -39,8 +41,14 @@ end_per_suite(Config) ->
     ok.
 
 init_per_testcase(Case, Config) ->
+    case Case of
+        hybrid_distribution_roundtrip -> require_mlkem();
+        _ -> ok
+    end,
     Root = temp_dir("noisegate_dist_" ++ atom_to_list(Case)),
     InitiatorOpts = case Case of
+                        hybrid_distribution_roundtrip ->
+                            [{"suite", "aesgcm_sha512_448_mlkem1024"}];
                         rekey -> [{"rekey_after", "frames:50"}];
                         isolated_settings ->
                             [{"suite", "chachapoly_blake2b_448"},
@@ -49,6 +57,9 @@ init_per_testcase(Case, Config) ->
                         _ -> []
                     end,
     ResponderOpts = case Case of
+                        hybrid_distribution_roundtrip ->
+                            [{"suite", "aesgcm_sha512_448_mlkem1024"},
+                             {"accept_suites", "aesgcm_sha512"}];
                         max_pending -> [{"max_pending", "2"}];
                         rekey -> [{"rekey_after", "frames:50"}];
                         isolated_settings ->
@@ -202,6 +213,20 @@ supported_suites(Config) ->
     {PeerA1, _NodeA1, _PeerB1, NodeB1} = DefaultOnly,
     ?assertEqual(pang, peer:call(PeerA1, net_adm, ping, [NodeB1])),
     stop_pair(DefaultOnly),
+    ok.
+
+hybrid_distribution_roundtrip(Config) ->
+    PeerA = ?config(peer_a, Config),
+    PeerB = ?config(peer_b, Config),
+    NodeB = ?config(node_b, Config),
+    Suite = aesgcm_sha512_448_mlkem1024,
+    {ok, Suite} = peer:call(PeerA, noisegate_dist_config, get, [suite]),
+    {ok, Suite} = peer:call(PeerB, noisegate_dist_config, get, [suite]),
+    ?assertEqual(pong, peer:call(PeerA, net_adm, ping, [NodeB])),
+    ?assertEqual(<<"hybrid-roundtrip">>,
+                 peer:call(PeerA, rpc, call,
+                           [NodeB, erlang, list_to_binary,
+                            ["hybrid-roundtrip"]])),
     ok.
 
 rekey(Config) ->
@@ -759,8 +784,9 @@ start_node(Root, Suffix, ExtraSettings) ->
     Dir = filename:join(Root, atom_to_list(Name)),
     AuthDir = filename:join(Dir, "authorized.d"),
     ok = filelib:ensure_dir(filename:join(AuthDir, "marker")),
+    Curve = configured_curve(ExtraSettings),
     {ok, Keys} = noisegate_keys:load_or_generate(
-                   NodeName, #{dir => Dir, generate => true}),
+                   NodeName, #{dir => Dir, generate => true, curve => Curve}),
     Pa = code:get_path(),
     Optfile = write_optfile(Root, Name,
                             [{dir, Dir}, {authorized_dirs, [AuthDir]},
@@ -783,6 +809,24 @@ start_node(Root, Suffix, ExtraSettings) ->
                            longnames => true,
                            connection => standard_io, args => Args}),
     {Peer, Node, NodeName, Dir, AuthDir, Keys}.
+
+configured_curve(ExtraSettings) ->
+    case proplists:get_value("suite", ExtraSettings) of
+        undefined ->
+            dh448;
+        SuiteName ->
+            case [Suite || Suite <- noisegate_protocol:known_suites(),
+                           atom_to_list(Suite) =:= SuiteName] of
+                [Suite] -> noisegate_protocol:suite_curve(Suite);
+                [] -> ct:fail({unknown_suite, SuiteName})
+            end
+    end.
+
+require_mlkem() ->
+    case lists:member(mlkem1024, crypto:supports(kems)) of
+        true -> ok;
+        false -> ct:skip("ML-KEM-1024 not supported")
+    end.
 
 start_plain_node(Root) ->
     Name = list_to_atom("noisegate_plain_" ++
