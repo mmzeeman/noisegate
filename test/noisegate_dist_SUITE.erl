@@ -42,9 +42,16 @@ end_per_suite(Config) ->
 
 init_per_testcase(Case, Config) ->
     case Case of
-        hybrid_distribution_roundtrip -> require_mlkem();
-        _ -> ok
-    end,
+        hybrid_distribution_roundtrip ->
+            case mlkem_supported() of
+                true -> init_per_testcase_1(Case, Config);
+                false -> {skip, "ML-KEM-1024 not supported"}
+            end;
+        _ ->
+            init_per_testcase_1(Case, Config)
+    end.
+
+init_per_testcase_1(Case, Config) ->
     Root = temp_dir("noisegate_dist_" ++ atom_to_list(Case)),
     InitiatorOpts = case Case of
                         hybrid_distribution_roundtrip ->
@@ -822,15 +829,11 @@ configured_curve(ExtraSettings) ->
             end
     end.
 
-require_mlkem() ->
-    Supported = try crypto:supports(kems) of
-                    Kems -> lists:member(mlkem1024, Kems)
-                catch
-                    exit:function_clause -> false
-                end,
-    case Supported of
-        true -> ok;
-        false -> ct:skip("ML-KEM-1024 not supported")
+mlkem_supported() ->
+    try crypto:supports(kems) of
+        Kems -> lists:member(mlkem1024, Kems)
+    catch
+        error:function_clause -> false
     end.
 
 start_plain_node(Root) ->

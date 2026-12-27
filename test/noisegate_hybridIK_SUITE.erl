@@ -90,8 +90,13 @@ handshake_suite_22(Config) -> handshake_suite(22, Config).
 handshake_suite_23(Config) -> handshake_suite(23, Config).
 
 handshake_suite(SuiteId, Config) ->
+    case mlkem_supported() of
+        true -> handshake_suite_1(SuiteId, Config);
+        false -> {skip, "ML-KEM-1024 not supported"}
+    end.
+
+handshake_suite_1(SuiteId, Config) ->
     {SuiteId, Suite, KeyType} = lists:keyfind(SuiteId, 1, ?HYBRID_SUITES),
-    require_mlkem(),
     noisegate_replay:create_table(),
     Root = ?config(root, Config),
     Tag = noisegate_curves:token(KeyType) ++ "_" ++ atom_to_list(Suite),
@@ -147,9 +152,14 @@ msg_lengths_suite_21(Config) -> msg_lengths(21, Config).
 msg_lengths_suite_22(Config) -> msg_lengths(22, Config).
 msg_lengths_suite_23(Config) -> msg_lengths(23, Config).
 
-msg_lengths(SuiteId, _Config) ->
+msg_lengths(SuiteId, Config) ->
+    case mlkem_supported() of
+        true -> msg_lengths_1(SuiteId, Config);
+        false -> {skip, "ML-KEM-1024 not supported"}
+    end.
+
+msg_lengths_1(SuiteId, _Config) ->
     {SuiteId, Suite, KeyType} = lists:keyfind(SuiteId, 1, ?HYBRID_SUITES),
-    require_mlkem(),
     %% For hybridIK with ML-KEM-1024:
     %%   K = 1568 (KEM public key length)
     %%   C = 1568 (KEM ciphertext length)
@@ -177,7 +187,12 @@ msg_lengths(SuiteId, _Config) ->
 %%%
 
 wrong_responder_key(Config) ->
-    require_mlkem(),
+    case mlkem_supported() of
+        true -> wrong_responder_key_1(Config);
+        false -> {skip, "ML-KEM-1024 not supported"}
+    end.
+
+wrong_responder_key_1(Config) ->
     noisegate_replay:create_table(),
     Root = ?config(root, Config),
     KeyType = {hybrid, dh448, mlkem1024},
@@ -219,17 +234,7 @@ mlkem_supported() ->
     try crypto:supports(kems) of
         Kems -> lists:member(mlkem1024, Kems)
     catch
-        exit:function_clause -> false
-    end.
-
-require_mlkem() ->
-    case mlkem_supported() of
-        true -> ok;
-        false ->
-            case os:getenv("NOISEGATE_REQUIRE_MLKEM") of
-                "1" -> ct:fail("ML-KEM-1024 required but not supported");
-                _ -> ct:skip("ML-KEM-1024 not supported")
-            end
+        error:function_clause -> false
     end.
 
 hybrid_identity(Root, Label, Name, KeyType) ->

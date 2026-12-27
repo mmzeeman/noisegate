@@ -85,9 +85,13 @@ accept_matrix_dh448_test(Config) -> run_matrix(dh448, Config).
 accept_matrix_dhp384_test(Config) -> run_matrix(dhp384, Config).
 
 accept_matrix_hybrid_test(Config) ->
-    require_mlkem(),
-    run_matrix({hybrid, dh448, mlkem1024}, Config),
-    run_matrix({hybrid, dhp384, mlkem1024}, Config).
+    case mlkem_supported() of
+        true ->
+            run_matrix({hybrid, dh448, mlkem1024}, Config),
+            run_matrix({hybrid, dhp384, mlkem1024}, Config);
+        false ->
+            {skip, "ML-KEM-1024 not supported"}
+    end.
 
 run_matrix(Curve, Config) ->
     Root = ?config(root, Config),
@@ -260,15 +264,11 @@ add_peer(Name, Public, AuthDir, Curve) ->
 new_pair(dh448) -> crypto:generate_key(ecdh, x448);
 new_pair(dhp384) -> crypto:generate_key(ecdh, secp384r1).
 
-require_mlkem() ->
-    Supported = try crypto:supports(kems) of
-                    Kems -> lists:member(mlkem1024, Kems)
-                catch
-                    exit:function_clause -> false
-                end,
-    case Supported of
-        true -> ok;
-        false -> ct:skip("ML-KEM-1024 not supported")
+mlkem_supported() ->
+    try crypto:supports(kems) of
+        Kems -> lists:member(mlkem1024, Kems)
+    catch
+        error:function_clause -> false
     end.
 
 start_responder(Name, Keys, Opts) ->
