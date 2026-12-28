@@ -330,7 +330,7 @@ claim_replay(Opts, Mac1, Timestamp, Now) ->
     Handle = maps:get(replay_handle, Opts, undefined),
     Max = maps:get(replay_cache_max, Opts, 10000),
     Skew = maps:get(clock_skew_ms, Opts, 120000),
-    ExpiresAt = Timestamp + Skew,
+    ExpiresAt = Timestamp + Skew + 1,
     case noisegate_replay:claim(Handle, Mac1, ExpiresAt, Now, Max) of
         ok -> ok;
         {error, _} = Error -> Error
