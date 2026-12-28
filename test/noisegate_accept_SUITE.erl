@@ -296,9 +296,85 @@ suite_curve_mismatch_startup_test(Config) ->
                                                    node_name => <<"a@h">>})),
     file:del_dir_r(Dir).
 
-refusal_output_has_no_secrets_test(_Config) ->
-    %% The refusal path never logs or returns secret key material
-    ok.
+refusal_output_has_no_secrets_test(Config) ->
+    Root = ?config(root, Config),
+    refusal_output_no_secrets_wrong_curve(Root),
+    refusal_output_no_secrets_cipher_hash(Root).
+
+refusal_output_no_secrets_wrong_curve(Root) ->
+    RName = <<"resp_secret_curve@host">>,
+    IName = <<"init_secret_curve@host">>,
+    RKeys = identity(Root, "resp_secret_curve", RName, dh448),
+    IKeys = identity(Root, "init_secret_curve", IName, dhp384),
+    ForeignRKeys = identity(Root, "resp_secret_curve_foreign",
+                             RName, dhp384),
+    RAuth = filename:join([Root, "resp_secret_curve", "authorized.d"]),
+    IAuth = filename:join([Root, "init_secret_curve", "authorized.d"]),
+    ok = add_peer(RName, noisegate_keys:public(ForeignRKeys), IAuth, dhp384),
+    Suite = aesgcm_sha512_p384,
+    IOpts = #{own_name => IName, node_name => IName,
+              authorized_dirs => [IAuth], suite => Suite,
+              accept_suites => [aesgcm_sha512]},
+    ROpts = #{node_name => RName, authorized_dirs => [RAuth],
+              accept_suites => [aesgcm_sha512, chachapoly_blake2b],
+              limit_handle => noisegate_limit:new(64)},
+    assert_refusal_output_has_no_secrets(
+      Root, "secret_curve", RName, RKeys, IKeys, IOpts, ROpts,
+      {error, {wrong_curve, Suite, dhp384, dh448}}).
+
+refusal_output_no_secrets_cipher_hash(Root) ->
+    RName = <<"resp_secret_cipher@host">>,
+    IName = <<"init_secret_cipher@host">>,
+    RKeys = identity(Root, "resp_secret_cipher", RName, dh448),
+    IKeys = identity(Root, "init_secret_cipher", IName, dh448),
+    RAuth = filename:join([Root, "resp_secret_cipher", "authorized.d"]),
+    IAuth = filename:join([Root, "init_secret_cipher", "authorized.d"]),
+    ok = add_peer(RName, noisegate_keys:public(RKeys), IAuth, dh448),
+    ok = add_peer(IName, noisegate_keys:public(IKeys), RAuth, dh448),
+    Suite = chachapoly_blake2b_448,
+    IOpts = #{own_name => IName, node_name => IName,
+              authorized_dirs => [IAuth], suite => Suite,
+              accept_suites => [chachapoly_blake2b]},
+    ROpts = #{node_name => RName, authorized_dirs => [RAuth],
+              accept_suites => [aesgcm_sha512],
+              limit_handle => noisegate_limit:new(64)},
+    assert_refusal_output_has_no_secrets(
+      Root, "secret_cipher", RName, RKeys, IKeys, IOpts, ROpts,
+      {error, {cipher_hash_not_accepted, Suite}}).
+
+assert_refusal_output_has_no_secrets(Root, Label, RName, RKeys, IKeys,
+                                     IOpts, ROpts, ExpectedResponder) ->
+    LogFile = filename:join(Root, Label ++ ".log"),
+    Handler = list_to_atom("noisegate_accept_secret_" ++
+                           integer_to_list(erlang:unique_integer([positive]))),
+    ok = logger:add_handler(Handler, logger_std_h,
+                            #{level => warning,
+                              config => #{type => file, file => LogFile}}),
+    Output = try
+                 {Pid, Listen, Port} = start_responder(RName, RKeys, ROpts),
+                 {ok, Socket} = connect(Port),
+                 Result = noisegate_hs:initiate(Socket, RName, IKeys, IOpts),
+                 RResult = responder_result(Pid),
+                 gen_tcp:close(Socket),
+                 gen_tcp:close(Listen),
+                 ?assertMatch({error, _}, Result),
+                 ?assertEqual(ExpectedResponder, RResult),
+                 iolist_to_binary([io_lib:format("~tp", [Result]),
+                                   io_lib:format("~tp", [RResult])])
+    after
+        ok = logger:remove_handler(Handler)
+    end,
+    {ok, Logs} = file:read_file(LogFile),
+    Output1 = <<Output/binary, Logs/binary>>,
+    Secrets = [noisegate_keys:secret(IKeys), noisegate_keys:secret(RKeys)],
+    [begin
+         Hex = binary:encode_hex(Secret),
+         LowerHex = list_to_binary(string:lowercase(binary_to_list(Hex))),
+         ?assertEqual(nomatch, binary:match(Output1, Secret)),
+         ?assertEqual(nomatch, binary:match(Output1, base64:encode(Secret))),
+         ?assertEqual(nomatch, binary:match(Output1, Hex)),
+         ?assertEqual(nomatch, binary:match(Output1, LowerHex))
+     end || Secret <- Secrets].
 
 %%%
 %%% Helpers
