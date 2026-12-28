@@ -197,6 +197,58 @@ limits_test_() ->
                 ?assertEqual(18, maps:get(confirm_length, Limits))
             end) || Suite <- noisegate_protocol:known_suites()].
 
+wire_message_lengths_test_() ->
+    [?_test(begin
+                {Min, Max} = noisegate_protocol:msg1_length_range(Suite),
+                Msg2Len = noisegate_protocol:msg2_length(Suite),
+                ?assertEqual({Min, Msg2Len},
+                             actual_flight_lengths(Suite, 3)),
+                ?assertEqual({Max, Msg2Len},
+                             actual_flight_lengths(Suite, 255))
+            end) || Suite <- wire_length_suites()].
+
+wire_length_suites() ->
+    case mlkem_supported() of
+        true ->
+            noisegate_protocol:known_suites();
+        false ->
+            [Suite || Suite <- noisegate_protocol:known_suites(),
+                      noisegate_protocol:suite_pattern(Suite) =:= ik]
+    end.
+
+actual_flight_lengths(Suite, NameLen) ->
+    NoiseName = noisegate_protocol:noise_name(Suite),
+    Curve = noisegate_protocol:suite_curve(Suite),
+    InitiatorKeys = herrie_keypair:new(Curve),
+    ResponderKeys = herrie_keypair:new(Curve),
+    Prologue = <<>>,
+    {ok, Initiator0} =
+        herrie:handshake([{noise, NoiseName}, {prologue, Prologue},
+                          {s, InitiatorKeys},
+                          {rs, herrie_keypair:pubkey(ResponderKeys)}],
+                         initiator),
+    {ok, Responder0} =
+        herrie:handshake([{noise, NoiseName}, {prologue, Prologue},
+                          {s, ResponderKeys}],
+                         responder),
+    Name = binary:copy(<<"a">>, NameLen),
+    {ok, send, Msg1, Initiator1} =
+        herrie:step_handshake(Initiator0,
+                              {send, noisegate_protocol:encode_name(Name)}),
+    {ok, rcvd, _, Responder1} =
+        herrie:step_handshake(Responder0, {rcvd, Msg1}),
+    {ok, send, Msg2, _Responder2} =
+        herrie:step_handshake(Responder1, {send, <<>>}),
+    _ = Initiator1,
+    {byte_size(Msg1), byte_size(Msg2)}.
+
+mlkem_supported() ->
+    try crypto:supports(kems) of
+        Kems -> lists:member(mlkem1024, Kems)
+    catch
+        error:function_clause -> false
+    end.
+
 flip_byte(Binary, Index) ->
     <<Prefix:Index/binary, Byte, Suffix/binary>> = Binary,
     <<Prefix/binary, (Byte bxor 1), Suffix/binary>>.
