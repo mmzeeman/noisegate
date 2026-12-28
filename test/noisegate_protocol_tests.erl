@@ -58,6 +58,17 @@ hello_header_roundtrip_test_() ->
                 ?assertEqual({ok, Suite, Msg2Len}, noisegate_protocol:parse_hello_header(Header2))
             end) || Suite <- noisegate_protocol:known_suites()].
 
+hello_accepts_longer_msg1_test() ->
+    SuiteId = noisegate_protocol:suite_id(aesgcm_sha512_448),
+    {Min, Max} = noisegate_protocol:msg1_length_range(aesgcm_sha512_448),
+    Msg1Len = Min + 1,
+    ?assert(Msg1Len =< Max),
+    Msg1 = binary:copy(<<0>>, Msg1Len),
+    Hello = noisegate_protocol:hello(SuiteId, Msg1),
+    ?assertEqual({ok, aesgcm_sha512_448, Msg1Len},
+                 noisegate_protocol:parse_hello_header(binary:part(Hello, 0, 8))),
+    ?assertEqual(Msg1, binary:part(Hello, 8, Msg1Len)).
+
 unknown_suite_test_() ->
     [?_assertEqual({reject, 2},
                    noisegate_protocol:parse_hello_header(

@@ -265,9 +265,12 @@ hello_header(SuiteId, Msg1Len) ->
 
 -spec hello(1 | 2 | 3 | 4 | 11 | 12 | 13 | 14, binary()) -> binary().
 hello(SuiteId, Msg1) when is_binary(Msg1) ->
-    case byte_size(Msg1) =:= msg1_length(suite_atom(SuiteId)) of
+    Suite = suite_atom(SuiteId),
+    Msg1Len = byte_size(Msg1),
+    {Min, Max} = msg1_length_range(Suite),
+    case Msg1Len >= Min andalso Msg1Len =< Max of
         true ->
-            <<(hello_header(SuiteId))/binary, Msg1/binary>>;
+            <<(hello_header(SuiteId, Msg1Len))/binary, Msg1/binary>>;
         false ->
             erlang:error(bad_msg1_length)
     end.
