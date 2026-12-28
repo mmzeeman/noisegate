@@ -104,10 +104,10 @@ purge(Now) ->
         undefined ->
             0;
         _ ->
-            Matches = ets:match_object(?TABLE, {'_', '$1'}),
-            Expired = [K || {K, Exp} <- Matches, is_binary(K), Exp =< Now],
-            lists:foreach(fun(K) -> ets:delete(?TABLE, K) end, Expired),
-            length(Expired)
+            ets:select_delete(?TABLE,
+                              [{{'$1', '$2'},
+                                [{is_binary, '$1'}, {'=<', '$2', Now}],
+                                [true]}])
     end.
 
 %% Returns the monotonic time when the table was created.
