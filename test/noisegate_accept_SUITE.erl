@@ -210,9 +210,63 @@ refusal_precedes_key_work_test(Config) ->
     ?assertMatch({error, _}, Result),
     ?assertMatch({error, {wrong_curve, Suite, dhp384, dh448}}, RResult).
 
-refusal_is_bounded_test(_Config) ->
-    %% A refused connection fails within the connect timeout
-    ok.
+refusal_is_bounded_test(Config) ->
+    Root = ?config(root, Config),
+    bounded_wrong_curve_refusal(Root),
+    bounded_cipher_hash_refusal(Root).
+
+bounded_wrong_curve_refusal(Root) ->
+    RName = <<"resp_bounded_curve@host">>,
+    IName = <<"init_bounded_curve@host">>,
+    RKeys = identity(Root, "resp_bounded_curve", RName, dh448),
+    IKeys = identity(Root, "init_bounded_curve", IName, dhp384),
+    ForeignRKeys = identity(Root, "resp_bounded_curve_foreign",
+                             RName, dhp384),
+    RAuth = filename:join([Root, "resp_bounded_curve", "authorized.d"]),
+    IAuth = filename:join([Root, "init_bounded_curve", "authorized.d"]),
+    ok = add_peer(RName, noisegate_keys:public(ForeignRKeys), IAuth, dhp384),
+    Suite = aesgcm_sha512_p384,
+    IOpts = #{own_name => IName, node_name => IName,
+              authorized_dirs => [IAuth], suite => Suite,
+              accept_suites => [aesgcm_sha512]},
+    ROpts = #{node_name => RName, authorized_dirs => [RAuth],
+              accept_suites => [aesgcm_sha512, chachapoly_blake2b],
+              limit_handle => noisegate_limit:new(64)},
+    assert_bounded_refusal(RName, RKeys, IKeys, IOpts, ROpts,
+                           {error, {wrong_curve, Suite, dhp384, dh448}}).
+
+bounded_cipher_hash_refusal(Root) ->
+    RName = <<"resp_bounded_cipher@host">>,
+    IName = <<"init_bounded_cipher@host">>,
+    RKeys = identity(Root, "resp_bounded_cipher", RName, dh448),
+    IKeys = identity(Root, "init_bounded_cipher", IName, dh448),
+    RAuth = filename:join([Root, "resp_bounded_cipher", "authorized.d"]),
+    IAuth = filename:join([Root, "init_bounded_cipher", "authorized.d"]),
+    ok = add_peer(RName, noisegate_keys:public(RKeys), IAuth, dh448),
+    ok = add_peer(IName, noisegate_keys:public(IKeys), RAuth, dh448),
+    Suite = chachapoly_blake2b_448,
+    IOpts = #{own_name => IName, node_name => IName,
+              authorized_dirs => [IAuth], suite => Suite,
+              accept_suites => [chachapoly_blake2b]},
+    ROpts = #{node_name => RName, authorized_dirs => [RAuth],
+              accept_suites => [aesgcm_sha512],
+              limit_handle => noisegate_limit:new(64)},
+    assert_bounded_refusal(RName, RKeys, IKeys, IOpts, ROpts,
+                           {error, {cipher_hash_not_accepted, Suite}}).
+
+assert_bounded_refusal(RName, RKeys, IKeys, IOpts, ROpts,
+                       ExpectedResponder) ->
+    {Pid, Listen, Port} = start_responder(RName, RKeys, ROpts),
+    {ok, Socket} = connect(Port),
+    Start = erlang:monotonic_time(millisecond),
+    Result = noisegate_hs:initiate(Socket, RName, IKeys, IOpts),
+    Elapsed = erlang:monotonic_time(millisecond) - Start,
+    RResult = responder_result(Pid),
+    gen_tcp:close(Socket),
+    gen_tcp:close(Listen),
+    ?assertMatch({error, _}, Result),
+    ?assert(Elapsed < ?HANDSHAKE_TIMEOUT_MS),
+    ?assertEqual(ExpectedResponder, RResult).
 
 foreign_authorized_key_startup_test(Config) ->
     Root = ?config(root, Config),
