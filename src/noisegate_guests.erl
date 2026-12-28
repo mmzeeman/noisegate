@@ -562,7 +562,7 @@ valid_name(Str) ->
 %% Exactly dhpklen bytes of `Curve`, in canonical padded base64.
 decode_key(Str, Curve) ->
     Bin = unicode:characters_to_binary(Str),
-    case noisegate_curves:dhpklen(Curve) of
+    case noisegate_curves:pubkey_len(Curve) of
         Len ->
             try base64:decode(Bin) of
                 Key when byte_size(Key) =:= Len ->
