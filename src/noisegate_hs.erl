@@ -405,9 +405,9 @@ respond_flight3(Socket, Suite, State2, Opts, Deadline, Mac1, RemoteName) ->
             {ok, Split} = herrie_hs_state:finalize(State2),
             RecvCS = maps:get(rx, Split),
             case herrie_cipher_state:decrypt_with_ad(RecvCS, ?CONFIRM_AD, Tag) of
-                {ok, _CS1, <<>>} ->
+                {ok, RecvCS1, <<>>} ->
                     RemoteKey = remote_public_key(State2),
-                    {ok, result(Split, RemoteName, RemoteKey, Suite)};
+                    {ok, result(Split#{rx := RecvCS1}, RemoteName, RemoteKey, Suite)};
                 _ ->
                     release_replay(Opts, Mac1),
                     {error, handshake_failed}
