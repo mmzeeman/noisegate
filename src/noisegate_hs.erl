@@ -185,12 +185,12 @@ initiate_flight3(Socket, TargetName, Suite, State) ->
     %% cipher state to encrypt the confirmation.
     {ok, Split} = herrie_hs_state:finalize(State),
     SendCS = maps:get(tx, Split),
-    {ok, _CS1, Tag} = herrie_cipher_state:encrypt_with_ad(SendCS, ?CONFIRM_AD, <<>>),
+    {ok, SendCS1, Tag} = herrie_cipher_state:encrypt_with_ad(SendCS, ?CONFIRM_AD, <<>>),
     Frame = noisegate_protocol:confirm_frame(Tag),
     case gen_tcp:send(Socket, Frame) of
         ok ->
             RemoteKey = remote_public_key(State),
-            {ok, result(Split, TargetName, RemoteKey, Suite)};
+            {ok, result(Split#{tx := SendCS1}, TargetName, RemoteKey, Suite)};
         {error, Reason} ->
             {error, Reason}
     end.
