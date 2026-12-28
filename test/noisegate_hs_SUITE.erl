@@ -185,13 +185,14 @@ suite_mismatch(Config) ->
     RKeys = ?config(r_keys, Config),
     IName = ?config(i_name, Config),
     IKeys = ?config(i_keys, Config),
-    %% Initiator offers P384 suite, responder has 448 key
-    IOpts = initiator_opts(IName, ?config(i_auth, Config), aesgcm_sha512_p384),
+    ok = add_peer(RName, noisegate_keys:public(RKeys), ?config(i_auth, Config), dh448),
+    IOpts = initiator_opts(IName, ?config(i_auth, Config), chachapoly_blake2b_448),
     ROpts = responder_opts(RName, ?config(r_auth, Config), aesgcm_sha512_448),
     {Pid, Listen, Port} = start_responder(RName, RKeys, ROpts),
     {ok, Socket} = connect(Port),
-    ?assertMatch({error, _}, noisegate_hs:initiate(Socket, RName, IKeys, IOpts)),
-    ?assertMatch({error, _}, responder_result(Pid)),
+    ?assertEqual({error, closed}, noisegate_hs:initiate(Socket, RName, IKeys, IOpts)),
+    ?assertEqual({error, {cipher_hash_not_accepted, chachapoly_blake2b_448}},
+                 responder_result(Pid)),
     gen_tcp:close(Listen),
     ok.
 
