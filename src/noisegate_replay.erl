@@ -23,10 +23,10 @@
 %% and created next to the config table. Handshake processes are short-lived
 %% and must not own it.
 %%
-%% `claim(Handle, Mac1, ExpiresAt, Now, Max)' uses `ets:insert_new/2' for
-%% atomic claiming. `release(Handle, Mac1)' removes an entry when a
-%% handshake fails after the claim, so failed handshakes do not fill the
-%% cache.
+%% `claim(Handle, Mac1, ExpiresAt, Now, Max)' serializes admission per local
+%% table, purges expired entries, and atomically claims a free slot. `release'
+%% removes an entry when a handshake fails after the claim, so failed
+%% handshakes do not fill the cache.
 %%
 %% Expired entries are purged periodically and when the table is full. A full
 %% table of live entries fails closed.
@@ -44,6 +44,7 @@
 
 -define(TABLE, noisegate_replay_cache).
 -define(CREATED_KEY, table_created).
+-define(LOCK_KEY, replay_admission_lock).
 
 %% Creates the replay cache table. Called from `noisegate_dist_sup:init/1'.
 -spec create_table() -> ok.
@@ -72,19 +73,11 @@ claim(Handle, Mac1, ExpiresAt, Now, Max) ->
         false ->
             {error, replay_cache_full};
         true ->
-            case ets:insert_new(table(Handle), {Mac1, ExpiresAt}) of
-                true ->
-                    ok;
-                false ->
-                    %% Already present: check if it expired and purge.
-                    case lookup_expiry(Handle, Mac1) of
-                        {ok, Exp} when Exp =< Now ->
-                            ets:delete_object(table(Handle), {Mac1, Exp}),
-                            claim(Handle, Mac1, ExpiresAt, Now, Max);
-                        _ ->
-                            {error, replay}
-                    end
-            end
+            T = table(Handle),
+            with_admission_lock(T,
+                                fun() -> claim_locked(T, Mac1, ExpiresAt,
+                                                       Now, Max)
+                                end)
     end.
 
 %% Releases a claimed Mac1 value (handshake failed after the claim).
@@ -104,10 +97,7 @@ purge(Now) ->
         undefined ->
             0;
         _ ->
-            ets:select_delete(?TABLE,
-                              [{{'$1', '$2'},
-                                [{is_binary, '$1'}, {'=<', '$2', Now}],
-                                [true]}])
+            purge_table(?TABLE, Now)
     end.
 
 %% Returns the monotonic time when the table was created.
@@ -131,11 +121,67 @@ table_exists(Handle) ->
     T = table(Handle),
     ets:whereis(T) =/= undefined.
 
+table({table, Name}) when is_atom(Name) ->
+    Name;
 table(_Handle) ->
     ?TABLE.
 
-lookup_expiry(Handle, Mac1) ->
-    case ets:lookup(table(Handle), Mac1) of
-        [{Mac1, Exp}] -> {ok, Exp};
-        [] -> error
+claim_locked(T, Mac1, ExpiresAt, Now, Max) ->
+    _ = purge_table(T, Now),
+    case ets:lookup(T, Mac1) of
+        [{Mac1, _}] ->
+            {error, replay};
+        [] ->
+            case live_entries(T) >= Max of
+                true ->
+                    {error, replay_cache_full};
+                false ->
+                    true = ets:insert_new(T, {Mac1, ExpiresAt}),
+                    ok
+            end
     end.
+
+with_admission_lock(T, Fun) ->
+    acquire_admission_lock(T),
+    try
+        Fun()
+    after
+        ets:delete_object(T, {?LOCK_KEY, self()})
+    end.
+
+acquire_admission_lock(T) ->
+    case ets:insert_new(T, {?LOCK_KEY, self()}) of
+        true ->
+            ok;
+        false ->
+            wait_for_admission_lock(T)
+    end.
+
+wait_for_admission_lock(T) ->
+    case ets:lookup(T, ?LOCK_KEY) of
+        [] ->
+            acquire_admission_lock(T);
+        [{?LOCK_KEY, Owner}] when Owner =:= self() ->
+            ok;
+        [{?LOCK_KEY, Owner}] ->
+            Ref = erlang:monitor(process, Owner),
+            receive
+                {'DOWN', Ref, process, Owner, _} ->
+                    ets:delete_object(T, {?LOCK_KEY, Owner}),
+                    acquire_admission_lock(T)
+            after 1 ->
+                erlang:demonitor(Ref, [flush]),
+                acquire_admission_lock(T)
+            end
+    end.
+
+purge_table(T, Now) ->
+    ets:select_delete(T,
+                      [{{'$1', '$2'},
+                        [{is_binary, '$1'}, {'=<', '$2', Now}],
+                        [true]}]).
+
+live_entries(T) ->
+    ets:select_count(T, [{{'$1', '$2'},
+                          [{is_binary, '$1'}],
+                          [true]}]).
