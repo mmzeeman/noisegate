@@ -79,7 +79,7 @@ claim(Handle, Mac1, ExpiresAt, Now, Max) ->
                     %% Already present: check if it expired and purge.
                     case lookup_expiry(Handle, Mac1) of
                         {ok, Exp} when Exp =< Now ->
-                            release(Handle, Mac1),
+                            ets:delete_object(table(Handle), {Mac1, Exp}),
                             claim(Handle, Mac1, ExpiresAt, Now, Max);
                         _ ->
                             {error, replay}
