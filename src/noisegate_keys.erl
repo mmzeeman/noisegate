@@ -443,21 +443,6 @@ key_info(Curve, Secret, Generated) ->
       fingerprint => fingerprint(Pub),
       generated => Generated}.
 
-%% Derive the public key from the secret. For hybrid keys the secret is
-%% `DHSec || KEMSec'; the KEM public key is embedded in the FIPS 203 secret
-%% key (ML-KEM-1024: bytes 1536..1568).
-%%
-%% HERRIE-1.2.1-TODO: Once herrie 1.2.1 is released, `herrie_keypair:pubkey/1'
-%% on a key pair created via `herrie_keypair:new/3' with the full secret may
-%% be sufficient. Verify whether the KEM public key extraction from the FIPS
-%% 203 form can be simplified. For now we extract it manually.
-public_from_secret({hybrid, DH, mlkem1024} = Type, Secret) ->
-    DhLen = herrie_crypto:dhlen(DH),
-    <<DhSec:DhLen/binary, KemSec/binary>> = Secret,
-    KemPub = binary:part(KemSec, 1536, 1568),
-    DhPub = herrie_keypair:pubkey(herrie_keypair:new(DH, DhSec, undefined)),
-    herrie_keypair:pubkey(
-      herrie_keypair:new(Type, Secret, <<DhPub/binary, KemPub/binary>>));
 public_from_secret(Curve, Secret) ->
     herrie_keypair:pubkey(herrie_keypair:new(Curve, Secret, undefined)).
 
