@@ -203,12 +203,45 @@ refusal_precedes_key_work_test(Config) ->
               accept_suites => [aesgcm_sha512, chachapoly_blake2b],
               limit_handle => noisegate_limit:new(64)},
     {Pid, Listen, Port} = start_responder(RName, RKeys, ROpts),
-    {ok, Socket} = connect(Port),
-    Result = noisegate_hs:initiate(Socket, RName, IKeys, IOpts),
-    RResult = responder_result(Pid),
-    gen_tcp:close(Listen),
-    ?assertMatch({error, _}, Result),
-    ?assertMatch({error, {wrong_curve, Suite, dhp384, dh448}}, RResult).
+    trace_crypto_calls(Pid),
+    try
+        {ok, Socket} = connect(Port),
+        Result = noisegate_hs:initiate(Socket, RName, IKeys, IOpts),
+        RResult = responder_result(Pid),
+        gen_tcp:close(Socket),
+        ?assertMatch({error, _}, Result),
+        ?assertMatch({error, {wrong_curve, Suite, dhp384, dh448}}, RResult),
+        ?assertEqual(#{dh => 0, kem_encapsulate => 0, kem_decapsulate => 0},
+                     collect_crypto_calls(Pid))
+    after
+        gen_tcp:close(Listen),
+        untrace_crypto_calls(Pid)
+    end,
+    %% Positive control: a valid handshake must reach Herrie's DH operation.
+    RAuthOk = filename:join([Root, "resp_pre_ok", "authorized.d"]),
+    IAuthOk = filename:join([Root, "init_pre_ok", "authorized.d"]),
+    INameOk = <<"init_pre_ok@host">>,
+    IKeysOk = identity(Root, "init_pre_ok", INameOk, dh448),
+    ok = add_peer(INameOk, noisegate_keys:public(IKeysOk), RAuthOk, dh448),
+    ok = add_peer(RName, noisegate_keys:public(RKeys), IAuthOk, dh448),
+    ROptsOk = ROpts#{authorized_dirs => [RAuthOk]},
+    IOptsOk = #{own_name => INameOk, node_name => INameOk,
+                authorized_dirs => [IAuthOk], suite => aesgcm_sha512_448,
+                accept_suites => [aesgcm_sha512]},
+    {PidOk, ListenOk, PortOk} = start_responder(RName, RKeys, ROptsOk),
+    trace_crypto_calls(PidOk),
+    try
+        {ok, SocketOk} = connect(PortOk),
+        ?assertMatch({ok, _},
+                     noisegate_hs:initiate(SocketOk, RName, IKeysOk, IOptsOk)),
+        ?assertMatch({ok, _}, responder_result(PidOk)),
+        gen_tcp:close(SocketOk),
+        Calls = collect_crypto_calls(PidOk),
+        ?assert(maps:get(dh, Calls) > 0)
+    after
+        gen_tcp:close(ListenOk),
+        untrace_crypto_calls(PidOk)
+    end.
 
 refusal_is_bounded_test(Config) ->
     Root = ?config(root, Config),
@@ -399,6 +432,49 @@ mlkem_supported() ->
         Kems -> lists:member(mlkem1024, Kems)
     catch
         error:function_clause -> false
+    end.
+
+trace_crypto_calls(Pid) ->
+    lists:foreach(
+      fun({Module, Function, Arity}) ->
+              _ = erlang:trace_pattern({Module, Function, Arity}, true, [local])
+      end, [{herrie_crypto, dh, 3},
+            {herrie_kem, encapsulate, 2},
+            {herrie_kem, decapsulate, 3}]),
+    1 = erlang:trace(Pid, true, [call]),
+    ok.
+
+untrace_crypto_calls(Pid) ->
+    try
+        _ = erlang:trace(Pid, false, [call])
+    catch
+        %% The process could already have been terminiated.
+        error:badarg -> ok
+    end,
+    lists:foreach(
+      fun({Module, Function, Arity}) ->
+              _ = erlang:trace_pattern({Module, Function, Arity}, false, [local])
+      end, [{herrie_crypto, dh, 3},
+            {herrie_kem, encapsulate, 2},
+            {herrie_kem, decapsulate, 3}]),
+    ok.
+
+collect_crypto_calls(Pid) ->
+    collect_crypto_calls(Pid, #{dh => 0, kem_encapsulate => 0,
+                                kem_decapsulate => 0}).
+
+collect_crypto_calls(Pid, Counts) ->
+    receive
+        {trace, Pid, call, {herrie_crypto, dh, _}} ->
+            collect_crypto_calls(Pid, Counts#{dh := maps:get(dh, Counts) + 1});
+        {trace, Pid, call, {herrie_kem, encapsulate, _}} ->
+            collect_crypto_calls(
+              Pid, Counts#{kem_encapsulate := maps:get(kem_encapsulate, Counts) + 1});
+        {trace, Pid, call, {herrie_kem, decapsulate, _}} ->
+            collect_crypto_calls(
+              Pid, Counts#{kem_decapsulate := maps:get(kem_decapsulate, Counts) + 1})
+    after
+        0 -> Counts
     end.
 
 start_responder(Name, Keys, Opts) ->
