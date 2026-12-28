@@ -420,7 +420,7 @@ secret_line(Curve, Secret) ->
 run_keygen(undefined, Curve) ->
     try herrie_keypair:new(Curve) of
         KeyPair ->
-            {ok, full_seckey(Curve, KeyPair)}
+            {ok, herrie_keypair:seckey(KeyPair)}
     catch
         _:_ -> {error, keygen_failed}
     end;
@@ -434,18 +434,6 @@ run_keygen(Keygen, Curve) ->
     catch
         _:_ -> {error, keygen_failed}
     end.
-
-%% HERRIE-1.2.1-TODO: Once herrie 1.2.1 is released, `herrie_keypair:seckey/1'
-%% will return the full secret `<<DHSec, KEMSec>>' for hybrid key pairs
-%% (matching the wire/storage format). At that point, simplify this to:
-%%   full_seckey(_Type, KeyPair) -> herrie_keypair:seckey(KeyPair).
-%% For now we work around the limitation by extracting both parts manually.
-full_seckey({hybrid, _DH, _KEM} = _Type, KeyPair) ->
-    DhSec = herrie_keypair:seckey(herrie_keypair:dh_part(KeyPair)),
-    KemSec = herrie_keypair:seckey(herrie_keypair:kem_part(KeyPair)),
-    <<DhSec/binary, KemSec/binary>>;
-full_seckey(_Type, KeyPair) ->
-    herrie_keypair:seckey(KeyPair).
 
 key_info(Curve, Secret, Generated) ->
     Pub = public_from_secret(Curve, Secret),
