@@ -378,7 +378,7 @@ Inside a list, `{file, "PATH"}` items expand in place, so mounted key files
 can be combined with entries listed directly:
 
     {authorized_keys, [
-        {"25519", "pWEtzDwNCbr6YlNjYNPIh931+jJTcN7GY5RZI0danWA=", "alice@alice.example.com"},
+        {"448", "pWEtzDwNCbr6YlNjYNPIh931+jJTcN7GY5RZI0danWA=", "alice@alice.example.com"},
         {file, "/run/secrets/noisegate_authorized_keys"}
     ]}.
 
@@ -388,22 +388,22 @@ The cluster's authorized keys can be listed directly in the configuration
 file, which avoids the `authorized.d` directory machinery entirely — useful
 when the peer set is fixed, as in Kubernetes or Docker deployments. Each
 entry is `{Curve, Base64Key, Name}` (a raw key is also accepted); the curve
-is the key's curve token (`"25519"`, `"448"`, `"P384"`, `"P521"`, `"BP384"` or
-`"BP512"`) or a curve atom such as `dh25519`. Text entries are entry lines
+is the key's curve token (`"448"`, `"P384"`, `"448+MLKEM1024"` or
+`"P384+MLKEM1024"`) or a curve atom such as `dh448`. Text entries are entry lines
 `"noisegate-<curve> <base64key> <name> [comment]"`; every line carries its own
 curve:
 
     {authorized_keys, [
-        {"25519", "pWEtzDwNCbr6YlNjYNPIh931+jJTcN7GY5RZI0danWA=", "alice@alice.example.com"},
-        {"25519", "gNpF3uHlBFLX8TKhZYmJBfMotlbNUfXTbcifHD7stVc=", "bob@bob.example.com"},
+        {"448", "pWEtzDwNCbr6YlNjYNPIh931+jJTcN7GY5RZI0danWA=", "alice@alice.example.com"},
+        {"448", "gNpF3uHlBFLX8TKhZYmJBfMotlbNUfXTbcifHD7stVc=", "bob@bob.example.com"},
         {"P384",  "SJ8sst+8jB7Ttw3qL1MT7woLCb17Xba6ZQ2s8Oh+2VU=", "carol@carol.example.com"}
     ]}.
 
 A text value holds one entry line per key:
 
     {authorized_keys,
-     "noisegate-25519 pWEtzDwNCbr6YlNjYNPIh931+jJTcN7GY5RZI0danWA= alice@alice.example.com\n"
-     "noisegate-25519 gNpF3uHlBFLX8TKhZYmJBfMotlbNUfXTbcifHD7stVc= bob@bob.example.com\n"}.
+     "noisegate-448 pWEtzDwNCbr6YlNjYNPIh931+jJTcN7GY5RZI0danWA= alice@alice.example.com\n"
+     "noisegate-448 gNpF3uHlBFLX8TKhZYmJBfMotlbNUfXTbcifHD7stVc= bob@bob.example.com\n"}.
 
 The entries are checked on every handshake, exactly like `authorized.d`
 files: a peer whose announced name and key do not match an entry is
@@ -423,8 +423,8 @@ with the ConfigMap containing everything except the private key:
 
     {dir, "/var/lib/noisegate"}.
     {authorized_keys, [
-        {"25519", "pWEtzDwNCbr6YlNjYNPIh931+jJTcN7GY5RZI0danWA=", "alice@alice.default.svc.cluster.local"},
-        {"25519", "gNpF3uHlBFLX8TKhZYmJBfMotlbNUfXTbcifHD7stVc=", "bob@bob.default.svc.cluster.local"}
+        {"448", "pWEtzDwNCbr6YlNjYNPIh931+jJTcN7GY5RZI0danWA=", "alice@alice.default.svc.cluster.local"},
+        {"448", "gNpF3uHlBFLX8TKhZYmJBfMotlbNUfXTbcifHD7stVc=", "bob@bob.default.svc.cluster.local"}
     ]}.
 
 The identity key file name can also be configured with `key_file`
@@ -485,7 +485,7 @@ both to the container through volume mounts:
       name: noisegate-identity
     stringData:
       id_noise: |
-        noisegate-secret 25519 <base64 private identity key>
+        noisegate-secret 448 <base64 private identity key>
     ---
     apiVersion: v1
     kind: Secret
@@ -493,8 +493,8 @@ both to the container through volume mounts:
       name: noisegate-authorized-keys
     stringData:
       authorized_keys: |
-        noisegate-25519 pWEtzDwNCbr6YlNjYNPIh931+jJTcN7GY5RZI0danWA= alice@alice.default.svc.cluster.local
-        noisegate-25519 gNpF3uHlBFLX8TKhZYmJBfMotlbNUfXTbcifHD7stVc= bob@bob.default.svc.cluster.local
+        noisegate-448 pWEtzDwNCbr6YlNjYNPIh931+jJTcN7GY5RZI0danWA= alice@alice.default.svc.cluster.local
+        noisegate-448 gNpF3uHlBFLX8TKhZYmJBfMotlbNUfXTbcifHD7stVc= bob@bob.default.svc.cluster.local
 
 The pod mounts the ConfigMap at `/etc/noisegate`, the identity Secret at
 `/var/lib/noisegate`, and the authorized-keys Secret at
@@ -712,18 +712,17 @@ payload of message 1.
 
 | Suite ID | Pattern | Noise protocol name | Setting atom |
 |---:|---|---|---|
-| 5 | IK | `Noise_IK_448_AESGCM_SHA512` | `aesgcm_sha512_448` (default) |
-| 6 | IK | `Noise_IK_448_ChaChaPoly_BLAKE2b` | `chachapoly_blake2b_448` |
-| 8 | IK | `Noise_IK_P384_AESGCM_SHA512` | `aesgcm_sha512_p384` |
-| 9 | IK | `Noise_IK_P384_ChaChaPoly_BLAKE2b` | `chachapoly_blake2b_p384` |
-| 20 | hybridIK | `Noise_hybridIK_448+MLKEM1024_AESGCM_SHA512` | `aesgcm_sha512_448_mlkem1024` |
-| 21 | hybridIK | `Noise_hybridIK_448+MLKEM1024_ChaChaPoly_BLAKE2b` | `chachapoly_blake2b_448_mlkem1024` |
-| 22 | hybridIK | `Noise_hybridIK_P384+MLKEM1024_AESGCM_SHA512` | `aesgcm_sha512_p384_mlkem1024` |
-| 23 | hybridIK | `Noise_hybridIK_P384+MLKEM1024_ChaChaPoly_BLAKE2b` | `chachapoly_blake2b_p384_mlkem1024` |
+| 1 | IK | `Noise_IK_448_AESGCM_SHA512` | `aesgcm_sha512_448` (default) |
+| 2 | IK | `Noise_IK_448_ChaChaPoly_BLAKE2b` | `chachapoly_blake2b_448` |
+| 3 | IK | `Noise_IK_P384_AESGCM_SHA512` | `aesgcm_sha512_p384` |
+| 4 | IK | `Noise_IK_P384_ChaChaPoly_BLAKE2b` | `chachapoly_blake2b_p384` |
+| 11 | hybridIK | `Noise_hybridIK_448+MLKEM1024_AESGCM_SHA512` | `aesgcm_sha512_448_mlkem1024` |
+| 12 | hybridIK | `Noise_hybridIK_448+MLKEM1024_ChaChaPoly_BLAKE2b` | `chachapoly_blake2b_448_mlkem1024` |
+| 13 | hybridIK | `Noise_hybridIK_P384+MLKEM1024_AESGCM_SHA512` | `aesgcm_sha512_p384_mlkem1024` |
+| 14 | hybridIK | `Noise_hybridIK_P384+MLKEM1024_ChaChaPoly_BLAKE2b` | `chachapoly_blake2b_p384_mlkem1024` |
 
-The curves `448`, `P384`, `P521`, `BP384` and `BP512` are **not** standard
-Noise DH functions. They are specific to
-[herrie](https://github.com/mmzeeman/herrie), which maps them onto `crypto`
+The curve `P384` is **not** a standard Noise DH function. It is specific to
+[herrie](https://github.com/mmzeeman/herrie), which maps it onto `crypto`
 curve implementations (`herrie_crypto:ecdh_curve/1`); a deployment needs a
 herrie build with those curves available in the linked OpenSSL. Every peer
 must run herrie 1.1.0 or newer for them.
@@ -736,8 +735,8 @@ two can never be mistaken for each other:
     noisegate-secret <Curve> <base64 secret bytes>    (identity key file)
     noisegate-<Curve> <base64 key bytes> <Name> [comment]  (authorized line)
 
-The curve is the curve token (`25519`, `448`, `P384`, `P521`, `BP384` or
-`BP512`). An identity (private) key file holds the `dhlen`-byte secret key;
+The curve is the curve token (`448`, `P384`, `448+MLKEM1024` or
+`P384+MLKEM1024`). An identity (private) key file holds the `dhlen`-byte secret key;
 the file lives in the key directory with mode 0600 and is named `id_noise` by
 default (configurable with `key_file` or `NOISEGATE_KEY_FILE`). The
 `noisegate-secret` marker makes a private key line dropped into an authorized
@@ -761,7 +760,7 @@ generation cannot modify anything outside the key directory.
 Authorized public key files are named `<Curve>_<Name>.pub`, for example
 `448_bob@host.pub` or `P384_carol@host.pub`. The prefix is the curve token
 followed by `_`; names may themselves contain `_` (for example
-`BP512_my_node_1.pub`). The file content is one authorized line
+`448+MLKEM1024_my_node_1.pub`). The file content is one authorized line
 `Name curve base64key [comment]`. On load, the prefix curve and the curve in
 the line must agree: a file whose prefix and line disagree is rejected with an
 error naming both curves, and files with a missing, unknown or malformed
@@ -774,7 +773,7 @@ its own curve: a valid key of another curve refuses the start with an error
 naming the file and both curves.
 
 These formats replace the earlier scheme in which the curve was encoded in
-the key file name (`id_x25519`) and authorized files were named
+the key file name and authorized files were named
 `Name.<hash>.pub`. **Existing deployments must regenerate their identity
 keys (`noisegate_guests init --curve ...`) and re-populate their
 authorized-key directories**; old-format files are rejected with a
@@ -801,7 +800,7 @@ responder only accepts or refuses it. The rules:
   from the suite ID in the hello header (readable before any DH operation
   and bound into the Noise prologue, so tampering with it breaks the
   handshake). An offer of another curve is refused with `wrong_curve`
-  regardless of the accept list — `BP384` is never confused with `P384`;
+  regardless of the accept list — `448+MLKEM1024` is never confused with `448`;
   an offer of the node curve with a combination that is not on the accept
   list is refused with `cipher_hash_not_accepted`. In both cases the
   responder logs the refusal (naming the offered suite and, for

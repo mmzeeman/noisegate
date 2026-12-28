@@ -111,25 +111,25 @@ known_suites() ->
      aesgcm_sha512_p384_mlkem1024, chachapoly_blake2b_p384_mlkem1024].
 
 %% Explicit suite IDs, stable and never reused. All other IDs are rejected.
--spec suite_id(suite()) -> 5 | 6 | 8 | 9 | 20 | 21 | 22 | 23.
-suite_id(aesgcm_sha512_448) -> 5;
-suite_id(chachapoly_blake2b_448) -> 6;
-suite_id(aesgcm_sha512_p384) -> 8;
-suite_id(chachapoly_blake2b_p384) -> 9;
-suite_id(aesgcm_sha512_448_mlkem1024) -> 20;
-suite_id(chachapoly_blake2b_448_mlkem1024) -> 21;
-suite_id(aesgcm_sha512_p384_mlkem1024) -> 22;
-suite_id(chachapoly_blake2b_p384_mlkem1024) -> 23.
+-spec suite_id(suite()) -> 1 | 2 | 3 | 4 | 11 | 12 | 13 | 14.
+suite_id(aesgcm_sha512_448) -> 1;
+suite_id(chachapoly_blake2b_448) -> 2;
+suite_id(aesgcm_sha512_p384) -> 3;
+suite_id(chachapoly_blake2b_p384) -> 4;
+suite_id(aesgcm_sha512_448_mlkem1024) -> 11;
+suite_id(chachapoly_blake2b_448_mlkem1024) -> 12;
+suite_id(aesgcm_sha512_p384_mlkem1024) -> 13;
+suite_id(chachapoly_blake2b_p384_mlkem1024) -> 14.
 
--spec suite_atom(5 | 6 | 8 | 9 | 20 | 21 | 22 | 23) -> suite().
-suite_atom(5) -> aesgcm_sha512_448;
-suite_atom(6) -> chachapoly_blake2b_448;
-suite_atom(8) -> aesgcm_sha512_p384;
-suite_atom(9) -> chachapoly_blake2b_p384;
-suite_atom(20) -> aesgcm_sha512_448_mlkem1024;
-suite_atom(21) -> chachapoly_blake2b_448_mlkem1024;
-suite_atom(22) -> aesgcm_sha512_p384_mlkem1024;
-suite_atom(23) -> chachapoly_blake2b_p384_mlkem1024.
+-spec suite_atom(1 | 2 | 3 | 4 | 11 | 12 | 13 | 14) -> suite().
+suite_atom(1) -> aesgcm_sha512_448;
+suite_atom(2) -> chachapoly_blake2b_448;
+suite_atom(3) -> aesgcm_sha512_p384;
+suite_atom(4) -> chachapoly_blake2b_p384;
+suite_atom(11) -> aesgcm_sha512_448_mlkem1024;
+suite_atom(12) -> chachapoly_blake2b_448_mlkem1024;
+suite_atom(13) -> aesgcm_sha512_p384_mlkem1024;
+suite_atom(14) -> chachapoly_blake2b_p384_mlkem1024.
 
 %% The suite table: `{KeyType, Cipher, Hash, Pattern}' per suite. The key type
 %% tokens are owned by `noisegate_curves'. Pattern is `ik' or `hybrid_ik'.
@@ -252,18 +252,18 @@ msg2_length(Suite) ->
             C + (C + 16) + (D + K) + 16
     end.
 
--spec hello_header(5 | 6 | 8 | 9 | 20 | 21 | 22 | 23) -> <<_:64>>.
+-spec hello_header(1 | 2 | 3 | 4 | 11 | 12 | 13 | 14) -> <<_:64>>.
 hello_header(SuiteId) ->
     hello_header(SuiteId, msg1_length(suite_atom(SuiteId))).
 
 %% Hello header with an explicit message-1 length (for names longer than the
 %% minimum). The length must be within the range for the suite.
--spec hello_header(5 | 6 | 8 | 9 | 20 | 21 | 22 | 23, pos_integer()) -> <<_:64>>.
+-spec hello_header(1 | 2 | 3 | 4 | 11 | 12 | 13 | 14, pos_integer()) -> <<_:64>>.
 hello_header(SuiteId, Msg1Len) ->
     _ = suite_atom(SuiteId),
     <<?HELLO_MAGIC/binary, ?VERSION:8, SuiteId:8, Msg1Len:16>>.
 
--spec hello(5 | 6 | 8 | 9 | 20 | 21 | 22 | 23, binary()) -> binary().
+-spec hello(1 | 2 | 3 | 4 | 11 | 12 | 13 | 14, binary()) -> binary().
 hello(SuiteId, Msg1) when is_binary(Msg1) ->
     case byte_size(Msg1) =:= msg1_length(suite_atom(SuiteId)) of
         true ->
@@ -279,8 +279,8 @@ hello(SuiteId, Msg1) when is_binary(Msg1) ->
 -spec parse_hello_header(binary()) ->
           {ok, suite(), pos_integer()} | {reject, 1} | {reject, 2} | {error, bad_hello_header}.
 parse_hello_header(<<"NSGT", ?VERSION:8, SuiteId:8, Msg1Len:16>>)
-  when SuiteId =:= 5; SuiteId =:= 6; SuiteId =:= 8; SuiteId =:= 9;
-       SuiteId =:= 20; SuiteId =:= 21; SuiteId =:= 22; SuiteId =:= 23 ->
+  when SuiteId =:= 1; SuiteId =:= 2; SuiteId =:= 3; SuiteId =:= 4;
+       SuiteId =:= 11; SuiteId =:= 12; SuiteId =:= 13; SuiteId =:= 14 ->
     Suite = suite_atom(SuiteId),
     {Min, Max} = msg1_length_range(Suite),
     case Msg1Len >= Min andalso Msg1Len =< Max of

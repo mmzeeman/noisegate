@@ -62,7 +62,7 @@
 
 -type node_name() :: atom() | binary() | string().
 %% An authorized key entry: a `{Curve, Key, Name}` tuple with the curve as a
-%% token (`"25519"`, `"P384"`, ...) or as a curve atom (`dh25519`, ...), and a
+%% token (`"448"`, `"P384"`, ...) or as a curve atom (`dh448`, ...), and a
 %% base64 (or raw) key -- or an entry line
 %% "noisegate-<curve> <base64key> <name> [comment]"
 %% as a string or binary. Comments belong in the config file as `%` lines,
@@ -873,7 +873,7 @@ static_entries_2(Items) ->
     lists:append([static_entry(Line) || Line <- Lines]).
 
 %% `{Curve, Key, Name}` tuples authorize like .pub files: the curve is a token
-%% (`"25519"', `"P384"', ...) or a curve atom, and is stated in the tuple.
+%% (`"448"', `"P384"', ...) or a curve atom, and is stated in the tuple.
 static_item({Curve, Key, Name}) ->
     case {tuple_curve(Curve), key_to_b64(Key), name_to_binary(Name)} of
         {{ok, CurveAtom}, {ok, KeyBin}, {ok, NameBin}} ->

@@ -1,10 +1,10 @@
 %% Loopback integration tests for the hybridIK (DH + ML-KEM-1024) suites.
 %%
-%% Tests the four hybrid suites (IDs 20-23):
-%%   20: Noise_hybridIK_448+MLKEM1024_AESGCM_SHA512
-%%   21: Noise_hybridIK_448+MLKEM1024_ChaChaPoly_BLAKE2b
-%%   22: Noise_hybridIK_P384+MLKEM1024_AESGCM_SHA512
-%%   23: Noise_hybridIK_P384+MLKEM1024_ChaChaPoly_BLAKE2b
+%% Tests the four hybrid suites (IDs 11-14):
+%%   11: Noise_hybridIK_448+MLKEM1024_AESGCM_SHA512
+%%   12: Noise_hybridIK_448+MLKEM1024_ChaChaPoly_BLAKE2b
+%%   13: Noise_hybridIK_P384+MLKEM1024_AESGCM_SHA512
+%%   14: Noise_hybridIK_P384+MLKEM1024_ChaChaPoly_BLAKE2b
 %%
 %% Hybrid suites need OTP 28.1+ with OpenSSL 3.5+ for ML-KEM. When ML-KEM is
 %% missing the tests skip with a message, unless NOISEGATE_REQUIRE_MLKEM=1
@@ -15,10 +15,10 @@
 -include_lib("eunit/include/eunit.hrl").
 
 -define(HYBRID_SUITES,
-        [{20, aesgcm_sha512_448_mlkem1024, {hybrid, dh448, mlkem1024}},
-         {21, chachapoly_blake2b_448_mlkem1024, {hybrid, dh448, mlkem1024}},
-         {22, aesgcm_sha512_p384_mlkem1024, {hybrid, dhp384, mlkem1024}},
-         {23, chachapoly_blake2b_p384_mlkem1024, {hybrid, dhp384, mlkem1024}}]).
+        [{11, aesgcm_sha512_448_mlkem1024, {hybrid, dh448, mlkem1024}},
+         {12, chachapoly_blake2b_448_mlkem1024, {hybrid, dh448, mlkem1024}},
+         {13, aesgcm_sha512_p384_mlkem1024, {hybrid, dhp384, mlkem1024}},
+         {14, chachapoly_blake2b_p384_mlkem1024, {hybrid, dhp384, mlkem1024}}]).
 
 %% Expected Noise protocol names (literal table, per the work description).
 -define(NOISE_NAMES,
@@ -33,18 +33,18 @@
 
 -export([all/0, init_per_suite/1, end_per_suite/1]).
 -export([noise_names/1,
-         handshake_suite_20/1, handshake_suite_21/1,
-         handshake_suite_22/1, handshake_suite_23/1,
-         msg_lengths_suite_20/1, msg_lengths_suite_21/1,
-         msg_lengths_suite_22/1, msg_lengths_suite_23/1,
+         handshake_suite_11/1, handshake_suite_12/1,
+         handshake_suite_13/1, handshake_suite_14/1,
+         msg_lengths_suite_11/1, msg_lengths_suite_12/1,
+         msg_lengths_suite_13/1, msg_lengths_suite_14/1,
          wrong_responder_key/1]).
 
 all() ->
     [noise_names,
-     handshake_suite_20, handshake_suite_21,
-     handshake_suite_22, handshake_suite_23,
-     msg_lengths_suite_20, msg_lengths_suite_21,
-     msg_lengths_suite_22, msg_lengths_suite_23,
+     handshake_suite_11, handshake_suite_12,
+     handshake_suite_13, handshake_suite_14,
+     msg_lengths_suite_11, msg_lengths_suite_12,
+     msg_lengths_suite_13, msg_lengths_suite_14,
      wrong_responder_key].
 
 init_per_suite(Config) ->
@@ -84,10 +84,10 @@ noise_names(_Config) ->
 %%% Loopback handshake tests
 %%%
 
-handshake_suite_20(Config) -> handshake_suite(20, Config).
-handshake_suite_21(Config) -> handshake_suite(21, Config).
-handshake_suite_22(Config) -> handshake_suite(22, Config).
-handshake_suite_23(Config) -> handshake_suite(23, Config).
+handshake_suite_11(Config) -> handshake_suite(11, Config).
+handshake_suite_12(Config) -> handshake_suite(12, Config).
+handshake_suite_13(Config) -> handshake_suite(13, Config).
+handshake_suite_14(Config) -> handshake_suite(14, Config).
 
 handshake_suite(SuiteId, Config) ->
     case mlkem_supported() of
@@ -147,10 +147,10 @@ handshake_suite_1(SuiteId, Config) ->
 %%% Message length formula tests
 %%%
 
-msg_lengths_suite_20(Config) -> msg_lengths(20, Config).
-msg_lengths_suite_21(Config) -> msg_lengths(21, Config).
-msg_lengths_suite_22(Config) -> msg_lengths(22, Config).
-msg_lengths_suite_23(Config) -> msg_lengths(23, Config).
+msg_lengths_suite_11(Config) -> msg_lengths(11, Config).
+msg_lengths_suite_12(Config) -> msg_lengths(12, Config).
+msg_lengths_suite_13(Config) -> msg_lengths(13, Config).
+msg_lengths_suite_14(Config) -> msg_lengths(14, Config).
 
 msg_lengths(SuiteId, Config) ->
     case mlkem_supported() of

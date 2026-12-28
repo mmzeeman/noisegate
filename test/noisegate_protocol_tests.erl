@@ -4,7 +4,7 @@
 
 suite_mapping_test_() ->
     [?_assertEqual(8, length(noisegate_protocol:known_suites())),
-     ?_assertEqual([5, 6, 8, 9, 20, 21, 22, 23],
+     ?_assertEqual([1, 2, 3, 4, 11, 12, 13, 14],
                    [noisegate_protocol:suite_id(Suite)
                     || Suite <- noisegate_protocol:known_suites()]),
      ?_assertEqual([aesgcm_sha512_448, chachapoly_blake2b_448,
@@ -13,14 +13,14 @@ suite_mapping_test_() ->
                     aesgcm_sha512_p384_mlkem1024, chachapoly_blake2b_p384_mlkem1024],
                    noisegate_protocol:known_suites())]
         ++ [?_assertEqual(Suite, noisegate_protocol:suite_atom(Id))
-            || {Id, Suite} <- [{5, aesgcm_sha512_448},
-                               {6, chachapoly_blake2b_448},
-                               {8, aesgcm_sha512_p384},
-                               {9, chachapoly_blake2b_p384},
-                               {20, aesgcm_sha512_448_mlkem1024},
-                               {21, chachapoly_blake2b_448_mlkem1024},
-                               {22, aesgcm_sha512_p384_mlkem1024},
-                               {23, chachapoly_blake2b_p384_mlkem1024}]].
+            || {Id, Suite} <- [{1, aesgcm_sha512_448},
+                               {2, chachapoly_blake2b_448},
+                               {3, aesgcm_sha512_p384},
+                               {4, chachapoly_blake2b_p384},
+                               {11, aesgcm_sha512_448_mlkem1024},
+                               {12, chachapoly_blake2b_448_mlkem1024},
+                               {13, aesgcm_sha512_p384_mlkem1024},
+                               {14, chachapoly_blake2b_p384_mlkem1024}]].
 
 suite_curves_test_() ->
     [{atom_to_list(Suite), ?_assertEqual(Curve, noisegate_protocol:suite_curve(Suite))}
@@ -62,7 +62,7 @@ unknown_suite_test_() ->
     [?_assertEqual({reject, 2},
                    noisegate_protocol:parse_hello_header(
                      <<"NSGT", 2, Id, 32:16>>))
-     || Id <- [0, 1, 2, 3, 4, 7, 10, 19, 24, 255]].
+     || Id <- [0, 5, 6, 7, 8, 9, 10, 15, 255]].
 
 parse_header_test() ->
     %% version
@@ -95,21 +95,21 @@ prologue_vector_test() ->
     Nonce = <<1:128>>,
     EncTs = <<2:64>>,
     Expected = <<"noisegate/2", 0, Header/binary, Nonce/binary, EncTs/binary,
-                 0, 8, "bob@host", 5:8>>,
+                 0, 8, "bob@host", 1:8>>,
     ?assertEqual(Expected,
-                 noisegate_protocol:prologue(Header, Nonce, EncTs, <<"bob@host">>, 5)).
+                 noisegate_protocol:prologue(Header, Nonce, EncTs, <<"bob@host">>, 1)).
 
 prologue_binds_header_and_target_test() ->
-    Header = noisegate_protocol:hello_header(5, 100),
+    Header = noisegate_protocol:hello_header(1, 100),
     Nonce = <<1:128>>,
     EncTs = <<2:64>>,
     Target = <<"bob@host">>,
-    Prologue = noisegate_protocol:prologue(Header, Nonce, EncTs, Target, 5),
+    Prologue = noisegate_protocol:prologue(Header, Nonce, EncTs, Target, 1),
     [?assertNotEqual(Prologue,
-                     noisegate_protocol:prologue(flip_byte(Header, Index), Nonce, EncTs, Target, 5))
+                     noisegate_protocol:prologue(flip_byte(Header, Index), Nonce, EncTs, Target, 1))
      || Index <- lists:seq(0, 7)],
     [?assertNotEqual(Prologue,
-                     noisegate_protocol:prologue(Header, Nonce, EncTs, flip_byte(Target, Index), 5))
+                     noisegate_protocol:prologue(Header, Nonce, EncTs, flip_byte(Target, Index), 1))
      || Index <- lists:seq(0, byte_size(Target) - 1)].
 
 wire_frames_test() ->
@@ -154,7 +154,7 @@ encode_name_test() ->
                  noisegate_protocol:decode_name(<<3:16, "bad">>)).
 
 timestamp_test() ->
-    SuiteId = 5,
+    SuiteId = 1,
     PubKey = crypto:strong_rand_bytes(57),
     Nonce = crypto:strong_rand_bytes(16),
     Timestamp = erlang:system_time(millisecond),
@@ -164,9 +164,9 @@ timestamp_test() ->
                  noisegate_protocol:decrypt_timestamp(SuiteId, PubKey, Nonce, EncTs)).
 
 mac1_test() ->
-    SuiteId = 5,
+    SuiteId = 1,
     PubKey = crypto:strong_rand_bytes(57),
-    Header = <<"NSGT", 2, 5, 0, 100>>,
+    Header = <<"NSGT", 2, 1, 0, 100>>,
     Nonce = crypto:strong_rand_bytes(16),
     EncTs = crypto:strong_rand_bytes(8),
     Msg1 = <<(crypto:strong_rand_bytes(99))/binary, 16#ff>>,

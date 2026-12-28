@@ -108,16 +108,15 @@ dhpklen(Curve) ->
 
 %% Total public key length: DH public key plus KEM public key for hybrid types.
 -spec pubkey_len(curve()) -> pos_integer().
-pubkey_len({hybrid, DH, mlkem1024}) ->
-    herrie_crypto:dhpklen(DH) + 1568;
+pubkey_len({hybrid, DH, KEM}) ->
+    herrie_crypto:dhpklen(DH) + herrie_kem:public_key_len(KEM);
 pubkey_len(Curve) ->
     dhpklen(Curve).
 
 %% Total secret key length: DH secret plus KEM secret for hybrid types.
-%% An ML-KEM-1024 secret key is 3168 bytes in FIPS 203 form.
 -spec seckey_len(curve()) -> pos_integer().
-seckey_len({hybrid, DH, mlkem1024}) ->
-    herrie_crypto:dhlen(DH) + 3168;
+seckey_len({hybrid, DH, KEM}) ->
+    herrie_crypto:dhlen(DH) + herrie_kem:secret_len(KEM);
 seckey_len(Curve) ->
     dhlen(Curve).
 
@@ -131,13 +130,14 @@ crypto_curve(Curve) ->
 %% bytes, starting with `0x04'. Secret keys are `dhlen' bytes.
 -spec valid_pubkey(curve(), binary()) -> boolean().
 
-valid_pubkey({hybrid, DH, _KEM}, Pub) ->
+valid_pubkey({hybrid, DH, KEM}, Pub) ->
     Dhlen = herrie_crypto:dhpklen(DH),
-    case byte_size(Pub) =:= Dhlen + 1568 of
+    Kemlen = herrie_kem:public_key_len(KEM),
+    case byte_size(Pub) =:= Dhlen + Kemlen of
         false ->
             false;
         true ->
-            <<DHPub:Dhlen/binary, _KEMPub:1568/binary>> = Pub,
+            <<DHPub:Dhlen/binary, _KEMPub:Kemlen/binary>> = Pub,
             valid_dh_pubkey(DH, DHPub)
     end;
 valid_pubkey(Curve, Pub) when is_binary(Pub) ->

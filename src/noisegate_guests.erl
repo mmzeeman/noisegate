@@ -659,8 +659,8 @@ format_reason({wrong_key_format, Path}) ->
     io_lib:format("~ts is not a valid `noisegate-secret <curve> <private key>' line; "
                   "regenerate the key", [Path]);
 format_reason({unknown_curve, Path, Token}) ->
-    io_lib:format("~ts names the unknown curve ~ts; supported curves are 25519, 448, P384, "
-                  "P521, BP384 and BP512", [Path, Token]);
+    io_lib:format("~ts names the unknown curve ~ts; supported curves are 448, P384, "
+                  "448+MLKEM1024 and P384+MLKEM1024", [Path, Token]);
 format_reason({bad_key_length, Path, Curve, Expected}) ->
     io_lib:format("~ts does not hold a ~b-byte key for curve ~ts",
                   [Path, Expected, noisegate_curves:token(Curve)]);
