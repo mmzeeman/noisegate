@@ -907,6 +907,11 @@ tuple_curve(Curve) when is_atom(Curve) ->
         true -> {ok, Curve};
         false -> error
     end;
+tuple_curve(Curve) when is_tuple(Curve) ->
+    case noisegate_curves:supported(Curve) of
+        true -> {ok, Curve};
+        false -> error
+    end;
 tuple_curve(Token) when is_binary(Token); is_list(Token) ->
     maybe
         {ok, Bin} ?= name_to_binary(Token),

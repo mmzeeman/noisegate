@@ -38,8 +38,7 @@ log(Event, #{config := #{pid := Pid}}) ->
 collect_logs(Acc) ->
     receive {noisegate_log, M} -> collect_logs([M | Acc]) after 0 -> lists:reverse(Acc) end.
 
-%% The fixtures use 25519 keys; the curve is pinned explicitly (the default
-%% curve is 448, covered by its own test below).
+%% The fixtures use 448 keys; the curve is pinned explicitly.
 keyopts(Base) -> #{dir => filename:join(Base, "key"), curve => dh448}.
 
 mode(Path) ->
@@ -56,7 +55,7 @@ write_pub(Dir, File, Content) ->
     ok = file:change_mode(Path, 8#644),
     Path.
 
-%% The 25519 curve; used by the fixture helpers (the default curve is 448).
+%% The default curve used by the fixture helpers.
 -define(DEFAULT, dh448).
 
 %% Content of an authorized key file: one entry line
@@ -822,6 +821,14 @@ static_authorized_keys_test_() ->
           ?assertEqual(unknown_name, noisegate_keys:check_peer(<<"a@h">>, KP384, O)),
           ?assertEqual(allowed, noisegate_keys:check_peer(<<"a@h">>, KP384, O#{suite => aesgcm_sha512_p384}))
       end},
+     {"hybrid tuple curves are supported by peer lookup",
+      fun() ->
+          Curve = {hybrid, dh448, mlkem1024},
+          K = crypto:strong_rand_bytes(noisegate_curves:pubkey_len(Curve)),
+          O = #{authorized_keys => [{Curve, K, <<"a@h">>}],
+                node_name => <<"me@h">>, curve => Curve},
+          ?assertEqual({ok, K}, noisegate_keys:lookup_peer(<<"a@h">>, O))
+      end},
      {"atom names and raw keys are accepted",
       fun() ->
           K = new_pub(),
@@ -876,7 +883,7 @@ static_authorized_keys_test_() ->
           ?assertEqual([], noisegate_keys:authorized_dirs(<<"me@h">>, O)),
           K = new_pub(),
           ok = filelib:ensure_path(filename:join(maps:get(dir, O), "authorized.d")),
-          ok = file:write_file(filename:join([maps:get(dir, O), "authorized.d", "25519_zz.pub"]),
+          ok = file:write_file(filename:join([maps:get(dir, O), "authorized.d", "448_zz.pub"]),
                                iolist_to_binary(auth_content(<<"zz@h">>, K))),
           ?assertEqual(unknown_name, noisegate_keys:check_peer(<<"zz@h">>, K, O))
       end) end},
