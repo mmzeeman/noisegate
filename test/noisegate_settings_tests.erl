@@ -55,7 +55,7 @@ optfile_selection_test_() ->
      {"an explicit optfile option wins over NOISEGATE_OPTFILE",
       fun() ->
           with_file("{suite, aesgcm_sha512_448}.\n", fun(Path) ->
-              with_file("{suite, aesgcm_sha512_448}.\n", fun(EnvPath) ->
+              with_file("{suite, chachapoly_blake2b_448}.\n", fun(EnvPath) ->
                   with_env("NOISEGATE_OPTFILE", EnvPath, fun() ->
                       {ok, Settings} = noisegate_settings:parse(#{optfile => Path}),
                       ?assertEqual(aesgcm_sha512_448, maps:get(suite, Settings))
