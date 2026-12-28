@@ -64,10 +64,10 @@ end_per_suite(Config) ->
 %% node accepts on its own key type. Rotated per key type so that, over the
 %% whole matrix, every combination is accepted at least once and refused at
 %% least once.
-accept_list(dh448) -> [aesgcm_sha512, chachapoly_blake2b];
-accept_list(dhp384) -> [chachapoly_blake2b, aesgcm_sha512];
-accept_list({hybrid, _, mlkem1024}) ->
-    [aesgcm_sha512, chachapoly_blake2b].
+accept_list(dh448) -> [aesgcm_sha512];
+accept_list(dhp384) -> [chachapoly_blake2b];
+accept_list({hybrid, DH, mlkem1024}) ->
+    accept_list(DH).
 
 %% The cipher/hash combinations available on each key type.
 curve_combos(dh448) -> [aesgcm_sha512, chachapoly_blake2b];
