@@ -169,7 +169,7 @@ mac1_test() ->
     Header = <<"NSGT", 2, 5, 0, 100>>,
     Nonce = crypto:strong_rand_bytes(16),
     EncTs = crypto:strong_rand_bytes(8),
-    Msg1 = crypto:strong_rand_bytes(100),
+    Msg1 = <<(crypto:strong_rand_bytes(99))/binary, 16#ff>>,
     Mac1 = noisegate_protocol:mac1(SuiteId, PubKey, Header, Nonce, EncTs, Msg1),
     ?assertEqual(16, byte_size(Mac1)),
     ?assert(noisegate_protocol:verify_mac1(SuiteId, PubKey, Header, Nonce, EncTs, Msg1, Mac1)),
