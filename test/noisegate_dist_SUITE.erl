@@ -492,7 +492,7 @@ optfile_cli_precedence_start(Config) ->
     CliOptfile = write_optfile(Root, "cli_precedence_cli",
                                [{dir, Dir}, {suite, aesgcm_sha512_448}]),
     EnvOptfile = write_optfile(Root, "cli_precedence_env",
-                               [{dir, Dir}, {suite, aesgcm_sha512_448}]),
+                               [{dir, Dir}, {suite, chachapoly_blake2b_448}]),
     Previous = os:getenv("NOISEGATE_OPTFILE"),
     true = os:putenv("NOISEGATE_OPTFILE", EnvOptfile),
     try
