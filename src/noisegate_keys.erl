@@ -533,11 +533,13 @@ decode_key(B64) ->
         _:_ -> error
     end.
 
-%% Startup check: every authorized key must be a key of the node's own curve.
-%% A valid key of another curve is an error naming the file and both curves;
-%% it is never silently skipped. Malformed files and unsafe directories keep
-%% their existing skip/refuse behavior and are reported here as errors too,
-%% since an unreadable authorized directory is a startup problem as well.
+%% Startup check: every valid authorized key must use the node's own curve.
+%% A valid key of another curve is an error naming the file and both curves.
+%%
+%% Malformed or unsafe .pub files are skipped with a warning, following the
+%% normal authorized-key loader behavior. They do not prevent startup.
+%% Missing directories are treated as empty, while unsafe or unreadable
+%% directories are refused and cause startup to fail.
 -spec check_authorized_curves(noisegate_curves:curve(), opts()) -> ok | {error, term()}.
 check_authorized_curves(NodeCurve, Opts) ->
     case foreign_entries(static_entries(Opts), NodeCurve) of
