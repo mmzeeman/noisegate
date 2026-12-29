@@ -405,3 +405,126 @@ two_node_workflow_test() ->
         ?assertEqual(unknown_name, noisegate_keys:check_peer(<<"a@h">>, PubA, keys_opts(KB, AB)))
     end).
 
+%%% Hybrid key roundtrip
+
+hybrid_roundtrip_test_() ->
+    case herrie_kem:supported() of
+        [] ->
+            {skip, "ML-KEM-1024 is not supported by this runtime"};
+        _Kems ->
+            [
+                {"hybrid X448 + ML-KEM-1024 roundtrip",
+                 fun() ->
+                         hybrid_roundtrip({hybrid, dh448, mlkem1024}, "448+MLKEM1024")
+                 end},
+                {"hybrid P384 + ML-KEM-1024 roundtrip",
+                 fun() ->
+                     hybrid_roundtrip({hybrid, dhp384, mlkem1024}, "P384+MLKEM1024")
+                 end}
+            ]
+    end.
+
+hybrid_roundtrip(Curve, Token) ->
+    with_dir(fun(B) ->
+        {KA, AA, GA} = node_dirs(B, "a"),
+        {KB, AB, GB} = node_dirs(B, "b"),
+
+        %% Generate both identities.
+        {0, OutA, <<>>} = run(["init", "--node", "a@h", "--curve", Token | GA]),
+        {0, OutB, <<>>} = run(["init", "--node", "b@h", "--curve", Token | GB]),
+
+        %% Verify that the CLI reports the correct key type.
+        ?assert(contains(OutA, "noisegate-" ++ Token)),
+        ?assert(contains(OutB, "noisegate-" ++ Token)),
+
+        %% Reload both identities from disk.
+        OptsA = (keys_opts(KA, AA))#{
+            curve => Curve,
+            generate => false
+        },
+        OptsB = (keys_opts(KB, AB))#{
+            curve => Curve,
+            generate => false
+        },
+
+        {ok, IA} = noisegate_keys:load_or_generate(<<"a@h">>, OptsA),
+        {ok, IB} = noisegate_keys:load_or_generate(<<"b@h">>, OptsB),
+
+        PubA = noisegate_keys:public(IA),
+        PubB = noisegate_keys:public(IB),
+
+        %% Verify public and secret key sizes.
+        ?assertEqual(noisegate_curves:pubkey_len(Curve), byte_size(PubA)),
+        ?assertEqual(noisegate_curves:pubkey_len(Curve), byte_size(PubB)),
+
+        ?assertEqual(noisegate_curves:seckey_len(Curve), byte_size(noisegate_keys:secret(IA))),
+        ?assertEqual(noisegate_curves:seckey_len(Curve), byte_size(noisegate_keys:secret(IB))),
+
+        %% Public keys must be structurally valid.
+        ?assert(noisegate_curves:valid_pubkey(Curve, PubA)),
+        ?assert(noisegate_curves:valid_pubkey(Curve, PubB)),
+
+        %% Exchange public keys using the CLI.
+        {0, _, _} = run(["add", "-" | GB], #{stdin => OutA}),
+        {0, _, _} = run(["add", "-" | GA], #{stdin => OutB}),
+
+        %% Verify mutual authorization.
+        ?assertEqual(allowed, noisegate_keys:check_peer( <<"a@h">>, PubA, OptsB)),
+        ?assertEqual(allowed, noisegate_keys:check_peer( <<"b@h">>, PubB, OptsA)),
+
+        %% A different public key must not be accepted.
+        ?assertEqual(denied, noisegate_keys:check_peer( <<"a@h">>, PubB, OptsB)),
+        ?assertEqual(denied, noisegate_keys:check_peer( <<"b@h">>, PubA, OptsA)),
+
+        %% Verify lookup returns the correct public keys.
+        ?assertEqual({ok, PubA}, noisegate_keys:lookup_peer(<<"a@h">>, OptsB)),
+        ?assertEqual({ok, PubB}, noisegate_keys:lookup_peer(<<"b@h">>, OptsA)),
+
+        %% Reload identities and verify persistence.
+        {ok, IA2} = noisegate_keys:load_or_generate(<<"a@h">>, OptsA),
+        {ok, IB2} = noisegate_keys:load_or_generate(<<"b@h">>, OptsB),
+
+        ?assertEqual(PubA, noisegate_keys:public(IA2)),
+        ?assertEqual(PubB, noisegate_keys:public(IB2)),
+
+        ?assertEqual(noisegate_keys:secret(IA), noisegate_keys:secret(IA2)),
+        ?assertEqual(noisegate_keys:secret(IB), noisegate_keys:secret(IB2)),
+
+        %% Revoke A's authorization on B.
+        {0, _, _} = run(["remove", "a@h" | GB]),
+        ?assertEqual(unknown_name, noisegate_keys:check_peer(<<"a@h">>, PubA, OptsB)),
+
+        %% B must still be authorized on A.
+        ?assertEqual(allowed, noisegate_keys:check_peer(<<"b@h">>, PubB, OptsA))
+    end).
+
+hybrid_wrong_curve_test() ->
+    with_dir(fun(B) ->
+        {_K, _A, G} = node_dirs(B, "a"),
+
+        Curve = {hybrid, dh448, mlkem1024},
+        KP = herrie_keypair:new(Curve),
+        Pub = herrie_keypair:pubkey(KP),
+
+        {Code, _, _} =
+            add(["peer@h", b64(Pub),
+                 "--curve", "P384+MLKEM1024"], G),
+
+        ?assertEqual(2, Code)
+    end).
+
+hybrid_identity_curve_mismatch_test() ->
+    with_dir(fun(B) ->
+        {K, A, _G} = node_dirs(B, "a"),
+
+        Curve448 = {hybrid, dh448, mlkem1024},
+        Curve384 = {hybrid, dhp384, mlkem1024},
+
+        Opts = (keys_opts(K, A))#{ curve => Curve448 },
+
+        {ok, _} = noisegate_keys:load_or_generate(<<"a@h">>, Opts),
+        ?assertMatch({error, {curve_mismatch, _, _, _}},
+                     noisegate_keys:load_or_generate(
+                        <<"a@h">>,
+                        Opts#{curve => Curve384}))
+    end).
