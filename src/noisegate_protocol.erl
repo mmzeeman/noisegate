@@ -1034,9 +1034,6 @@ rx_fail(R, Reason) ->
     {error, Reason, R#rx{dead = {true, Reason}, buf = [], buf_size = 0,
                          expected = undefined, acc = [], acc_size = 0}}.
 
-%%
-rx_frame(#rx{max_bytes = Max, since = Since}, Len, _) when Max =/= infinity, Since + Len > Max ->
-    {error, rekey_required};
 rx_frame(#rx{cs = CS} = R, Len, Cipher) ->
     case herrie_cipher_state:decrypt_with_ad(CS, <<Len:16>>, Cipher) of
         {ok, CS1, <<Flags, Rest/binary>>} ->
@@ -1098,13 +1095,16 @@ rx_data(#rx{acc = Acc, acc_size = Size, max_packet = Max} = R, Flags, Chunk, Chu
             {ok, none, R#rx{acc = [Chunk | Acc], acc_size = Size1}}
     end.
 
-%
-rx_rekey(R, _Len, Flags, Ev) when Flags band ?F_REKEY =/= 0 ->
-    CS = herrie_cipher_state:rekey(R#rx.cs),
-    {ok, Ev, R#rx{cs = CS, since = 0}};
-rx_rekey(#rx{since = Since} = R, Len, _Flags, Ev) ->
-    {ok, Ev, R#rx{since = Since + Len}}.
-
+rx_rekey(#rx{since = Since, max_bytes = Max} = R, Len, Flags, Ev) ->
+    case Flags band ?F_REKEY =/= 0 of
+        true ->
+            CS = herrie_cipher_state:rekey(R#rx.cs),
+            {ok, Ev, R#rx{cs = CS, since = 0}};
+        false when Max =:= infinity; Since + Len =< Max ->
+            {ok, Ev, R#rx{since = Since + Len}};
+        false ->
+            {error, rekey_required}
+    end.
 %%
 %% Helpers
 %%
