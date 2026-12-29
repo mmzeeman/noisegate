@@ -896,6 +896,13 @@ compress(Z, Chunk, ChunkSize, Flags) ->
         false -> {Flags, Chunk}
     end.
 
+%% Decompression is intentionally not memory-bounded during inflation.
+%% Erlang distribution assumes fully trusted peers: an authorized peer can
+%% execute arbitrary code on this node and exhaust its resources directly.
+%% Protecting against malicious decompression bombs would therefore add
+%% complexity without providing a meaningful additional security boundary.
+%% The decompressed size is checked afterwards to enforce the wire protocol
+%% limit and reject malformed frames.
 deflate_raw(Z, Data) ->
     ok = zlib:deflateReset(Z),
     zlib:deflate(Z, Data, finish).
