@@ -528,3 +528,18 @@ hybrid_identity_curve_mismatch_test() ->
                         <<"a@h">>,
                         Opts#{curve => Curve384}))
     end).
+
+hybrid_truncated_key_test() ->
+    with_dir(fun(B) ->
+        {_K, _A, G} = node_dirs(B, "a"),
+
+        Curve = {hybrid, dh448, mlkem1024},
+        KP = herrie_keypair:new(Curve),
+        Pub = herrie_keypair:pubkey(KP),
+
+        Size = byte_size(Pub),
+        Truncated = binary:part(Pub, 0, Size - 1),
+
+        {Code, _, _} = add(["peer@h", b64(Truncated), "--curve", "448+MLKEM1024"], G),
+        ?assertEqual(2, Code)
+    end).
