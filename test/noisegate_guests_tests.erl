@@ -543,3 +543,17 @@ hybrid_truncated_key_test() ->
         {Code, _, _} = add(["peer@h", b64(Truncated), "--curve", "448+MLKEM1024"], G),
         ?assertEqual(2, Code)
     end).
+
+hybrid_filename_roundtrip_test() ->
+    Curves = [
+        {hybrid, dh448, mlkem1024},
+        {hybrid, dhp384, mlkem1024}
+    ],
+
+    Name = <<"peer_1@example.com">>,
+
+    lists:foreach(fun(Curve) ->
+                          Filename = noisegate_curves:authorized_file_name( Curve, Name),
+                          ?assertEqual( {ok, Curve, Name}, noisegate_curves:parse_authorized_file_name( Filename))
+                  end,
+                  Curves).
