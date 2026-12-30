@@ -509,7 +509,7 @@ identity_curve(Token, Path) ->
         {ok, Curve} ->
             {ok, Curve};
         error ->
-            {error, {unknown_curve, Path, Token}}
+            {error, {unknown_key_type, Path, Token}}
     end.
 
 identity_secret(B64, Curve, Path) ->
@@ -1075,7 +1075,7 @@ load_pub_content(Dir, Path, Bin) ->
         {error, missing_prefix} ->
             [skip(Path, missing_curve_prefix,
                   "missing curve prefix in the file name, regenerate or rename the key")];
-        {error, unknown_curve} ->
+        {error, unknown_key_type} ->
             [skip(Path, unknown_curve_prefix,
                   "unknown curve prefix in the file name, regenerate or rename the key")]
     end.
@@ -1126,7 +1126,7 @@ entry_curve(Token, Name) ->
                     {error, invalid_name}
             end;
         error ->
-            {error, {unknown_curve, Token}}
+            {error, {unknown_key_type, Token}}
     end.
 
 entry_key(Curve, B64) ->

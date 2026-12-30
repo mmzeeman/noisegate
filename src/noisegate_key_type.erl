@@ -84,8 +84,8 @@ from_token("P384+MLKEM1024") -> {ok, {hybrid, dhp384, mlkem1024}};
 from_token(_) -> error.
 
 -spec supported(key_type()) -> boolean().
-supported(Curve) ->
-    lists:member(Curve, all()).
+supported(KeyType) ->
+    lists:member(KeyType, all()).
 
 %% Whether this key type uses a KEM component.
 -spec is_hybrid(key_type()) -> boolean().
@@ -175,7 +175,7 @@ authorized_file_name(Curve, Name) ->
 %% anything else is rejected.
 -spec parse_authorized_file_name(string() | binary()) ->
           {ok, key_type(), binary()} |
-          {error, missing_prefix | unknown_curve | bad_prefix}.
+          {error, missing_prefix | unknown_key_type| bad_prefix}.
 parse_authorized_file_name(Name0) ->
     Base = filename:basename(to_list(Name0), ".pub"),
     case string:split(Base, ?SEPARATOR, leading) of
@@ -184,7 +184,7 @@ parse_authorized_file_name(Name0) ->
                 {ok, Curve} ->
                     {ok, Curve, unicode:characters_to_binary(Rest)};
                 error ->
-                    {error, unknown_curve}
+                    {error, unknown_key_type}
             end;
         _ ->
             {error, missing_prefix}

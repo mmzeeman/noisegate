@@ -221,7 +221,7 @@ identity_test_() ->
           Path = filename:join(Dir, "id_noise"),
           Cases =
               [{<<"noisegate-secret FOO ", (base64:encode(crypto:strong_rand_bytes(32)))/binary, "\n">>,
-                {unknown_curve, Path, <<"FOO">>}},
+                {unknown_key_type, Path, <<"FOO">>}},
                {<<"noisegate-secret 448 ", (base64:encode(crypto:strong_rand_bytes(31)))/binary, "\n">>,
                 {bad_key_length, Path, dh448, 56}},
                {<<"noisegate-secret 448 !!!notbase64!!!\n">>, {bad_key, Path}},
@@ -347,7 +347,7 @@ decode_stored(Path) ->
     [<<"noisegate-secret">>, Token, B64] = binary:split(Line, <<" ">>, [global, trim_all]),
     case noisegate_key_type:from_token(binary_to_list(Token)) of
         {ok, Curve} -> {ok, Curve, base64:decode(B64)};
-        error -> {error, {unknown_curve, Token}}
+        error -> {error, {unkown_key_type, Token}}
     end.
 
 %% Content of an identity file for `Curve' and `Secret'.
