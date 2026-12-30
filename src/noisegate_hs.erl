@@ -41,7 +41,7 @@
                     remote_name := binary(),
                     remote_key := binary(),
                     suite := suite(),
-                    curve := noisegate_key_type:curve()}.
+                    curve := noisegate_key_type:key_type()}.
 -type opts() :: map().
 
 -define(CONFIRM_AD, <<"noisegate/2 confirm">>).

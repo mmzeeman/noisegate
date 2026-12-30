@@ -67,7 +67,7 @@
 %% "noisegate-<curve> <base64key> <name> [comment]"
 %% as a string or binary. Comments belong in the config file as `%` lines,
 %% not in the tuples.
--type authorized_key() :: {noisegate_key_type:curve() | string() | binary(),
+-type authorized_key() :: {noisegate_key_type:key_type() | string() | binary(),
                            string() | binary(), node_name()} |
                           string() | binary().
 -type opts() :: #{dir             => file:filename(),
@@ -77,12 +77,12 @@
                   authorized_keys => [authorized_key()] | authorized_key(),
                   keygen          => fun(() -> {binary(), binary()}),
                   suite           => noisegate_protocol:suite(),
-                  curve           => noisegate_key_type:curve(),
+                  curve           => noisegate_key_type:key_type(),
                   node_name       => node_name(),
                   comment         => binary() | string()}.
 -type peer_entry() :: #{name        := binary(),
                         key         := binary(),
-                        curve       := noisegate_key_type:curve(),
+                        curve       := noisegate_key_type:key_type(),
                         fingerprint := string(),
                         comment     := binary(),
                         file        := file:filename(),
@@ -94,7 +94,7 @@
 %% a key_info() cannot leak it.
 -opaque key_info() :: #{public      := binary(),
                         secret      := fun(() -> binary()),
-                        curve       := noisegate_key_type:curve(),
+                        curve       := noisegate_key_type:key_type(),
                         fingerprint := binary(),
                         generated   := boolean()}.
 
@@ -540,7 +540,7 @@ decode_key(B64) ->
 %% normal authorized-key loader behavior. They do not prevent startup.
 %% Missing directories are treated as empty, while unsafe or unreadable
 %% directories are refused and cause startup to fail.
--spec check_authorized_curves(noisegate_key_type:curve(), opts()) -> ok | {error, term()}.
+-spec check_authorized_curves(noisegate_key_type:key_type(), opts()) -> ok | {error, term()}.
 check_authorized_curves(NodeCurve, Opts) ->
     case foreign_entries(static_entries(Opts), NodeCurve) of
         [] ->
@@ -612,7 +612,7 @@ public(#{public := Public}) -> Public.
 secret(#{secret := Secret}) -> Secret().
 
 %% The curve of the key, as stored in the key file.
--spec curve(key_info()) -> noisegate_key_type:curve().
+-spec curve(key_info()) -> noisegate_key_type:key_type().
 curve(#{curve := Curve}) -> Curve.
 
 %% True when `load_or_generate/2` created this key.
@@ -623,7 +623,7 @@ generated(#{generated := Generated}) -> Generated.
 %% The line to put in an authorized directory file, in the order used by ssh:
 %% `noisegate-<curve> <base64key> <name>\\n'. The file that holds it must be
 %% named `<Curve>_<Name>.pub' and must carry the same curve in the line.
--spec authorized_line(node_name(), binary(), noisegate_key_type:curve()) -> binary().
+-spec authorized_line(node_name(), binary(), noisegate_key_type:key_type()) -> binary().
 authorized_line(NodeName, Key, Curve) ->
     {ok, Name} = name_to_binary(NodeName),
     iolist_to_binary(["noisegate-", noisegate_key_type:token(Curve), " ",

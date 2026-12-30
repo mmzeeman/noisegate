@@ -101,7 +101,7 @@
 %% is a set of these, applied to the key type of the node's own key.
 -type combo() :: chachapoly_blake2b | aesgcm_sha512.
 
--type curve() :: noisegate_key_type:curve().
+-type key_type() :: noisegate_key_type:key_type().
 
 -spec known_suites() -> [suite()].
 known_suites() ->
@@ -133,7 +133,7 @@ suite_atom(14) -> chachapoly_blake2b_p384_mlkem1024.
 
 %% The suite table: `{KeyType, Cipher, Hash, Pattern}' per suite. The key type
 %% tokens are owned by `noisegate_key_type'. Pattern is `ik' or `hybrid_ik'.
--spec suite_spec(suite()) -> {curve(), herrie_cipher_state:noise_cipher(),
+-spec suite_spec(suite()) -> {key_type(), herrie_cipher_state:noise_cipher(),
                               herrie_sym_state:noise_hash(), ik | hybrid_ik}.
 suite_spec(aesgcm_sha512_448) ->       {dh448, 'AESGCM', sha512, ik};
 suite_spec(chachapoly_blake2b_448) ->  {dh448, 'ChaChaPoly', blake2b, ik};
@@ -146,10 +146,10 @@ suite_spec(chachapoly_blake2b_448_mlkem1024) ->  {{hybrid, dh448, mlkem1024}, 'C
 suite_spec(aesgcm_sha512_p384_mlkem1024) ->      {{hybrid, dhp384, mlkem1024}, 'AESGCM', sha512, hybrid_ik};
 suite_spec(chachapoly_blake2b_p384_mlkem1024) -> {{hybrid, dhp384, mlkem1024}, 'ChaChaPoly', blake2b, hybrid_ik}.
 
--spec suite_curve(suite()) -> curve().
+-spec suite_curve(suite()) -> key_type().
 suite_curve(Suite) ->
-    {Curve, _, _, _} = suite_spec(Suite),
-    Curve.
+    {KeyType, _, _, _} = suite_spec(Suite),
+    KeyType.
 
 -spec suite_pattern(suite()) -> ik | hybrid_ik.
 suite_pattern(Suite) ->
@@ -171,7 +171,7 @@ combo('AESGCM', sha512) -> aesgcm_sha512.
 
 %% The suite of a cipher/hash combination on a given key type. Fails with
 %% `badarg' for a combination that does not exist on the key type.
--spec combo_suite(combo(), curve()) -> suite().
+-spec combo_suite(combo(), key_type()) -> suite().
 combo_suite(Combo, Curve) ->
     {Cipher, Hash} = combo_spec(Combo),
     case [Suite || Suite <- known_suites(),

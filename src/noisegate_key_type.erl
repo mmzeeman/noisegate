@@ -31,7 +31,7 @@
 %% `herrie_kem:supported()'.
 
 -export([
-    curves/0,
+    all/0,
     default/0,
     token/1,
     from_token/1,
@@ -49,9 +49,9 @@
     prefix_separator/0
 ]).
 
--export_type([curve/0]).
+-export_type([key_type/0]).
 
--type curve() :: dh448 | dhp384 | {hybrid, dh448, mlkem1024} | {hybrid, dhp384, mlkem1024}.
+-type key_type() :: dh448 | dhp384 | {hybrid, dh448, mlkem1024} | {hybrid, dhp384, mlkem1024}.
 
 -define(SEPARATOR, "_").
 
@@ -59,68 +59,68 @@
 %% (`aesgcm_sha512_448').
 -define(DEFAULT_CURVE, dh448).
 
-%% The key type new keys get when no `curve' or `suite' is configured.
--spec default() -> curve().
+%% The key type new keys get when no `key_type' or `suite' is configured.
+-spec default() -> key_type().
 default() ->
     ?DEFAULT_CURVE.
 
--spec curves() -> [curve()].
-curves() ->
+-spec all() -> [key_type()].
+all() ->
     [dh448, dhp384, {hybrid, dh448, mlkem1024}, {hybrid, dhp384, mlkem1024}].
 
 %% The token used in the Noise protocol name, in the key file header and as
 %% the prefix of authorized-key file names.
--spec token(curve()) -> string().
+-spec token(key_type()) -> string().
 token(dh448) -> "448";
 token(dhp384) -> "P384";
 token({hybrid, dh448, mlkem1024}) -> "448+MLKEM1024";
 token({hybrid, dhp384, mlkem1024}) -> "P384+MLKEM1024".
 
--spec from_token(string()) -> {ok, curve()} | error.
+-spec from_token(string()) -> {ok, key_type()} | error.
 from_token("448") -> {ok, dh448};
 from_token("P384") -> {ok, dhp384};
 from_token("448+MLKEM1024") -> {ok, {hybrid, dh448, mlkem1024}};
 from_token("P384+MLKEM1024") -> {ok, {hybrid, dhp384, mlkem1024}};
 from_token(_) -> error.
 
--spec supported(curve()) -> boolean().
+-spec supported(key_type()) -> boolean().
 supported(Curve) ->
-    lists:member(Curve, curves()).
+    lists:member(Curve, all()).
 
 %% Whether this key type uses a KEM component.
--spec is_hybrid(curve()) -> boolean().
+-spec is_hybrid(key_type()) -> boolean().
 is_hybrid({hybrid, _, _}) -> true;
 is_hybrid(_) -> false.
 
 %% Key sizes and curve parameters are delegated to `herrie_crypto', which maps
 %% every DH curve onto the OTP `crypto' implementation.
 
--spec dhlen(curve()) -> pos_integer().
+-spec dhlen(key_type()) -> pos_integer().
 dhlen({hybrid, DH, _KEM}) -> herrie_crypto:dhlen(DH);
 dhlen(Curve) ->
     herrie_crypto:dhlen(Curve).
 
 %% Length of the DH public key part on the wire and in key files.
--spec dhpklen(curve()) -> pos_integer().
+-spec dhpklen(key_type()) -> pos_integer().
 dhpklen({hybrid, DH, _KEM}) -> herrie_crypto:dhpklen(DH);
 dhpklen(Curve) ->
     herrie_crypto:dhpklen(Curve).
 
 %% Total public key length: DH public key plus KEM public key for hybrid types.
--spec pubkey_len(curve()) -> pos_integer().
+-spec pubkey_len(key_type()) -> pos_integer().
 pubkey_len({hybrid, DH, KEM}) ->
     herrie_crypto:dhpklen(DH) + herrie_kem:public_key_len(KEM);
 pubkey_len(Curve) ->
     dhpklen(Curve).
 
 %% Total secret key length: DH secret plus KEM secret for hybrid types.
--spec seckey_len(curve()) -> pos_integer().
+-spec seckey_len(key_type()) -> pos_integer().
 seckey_len({hybrid, DH, KEM}) ->
     herrie_crypto:dhlen(DH) + herrie_kem:secret_len(KEM);
 seckey_len(Curve) ->
     dhlen(Curve).
 
--spec crypto_curve(curve()) -> crypto:ec_named_curve().
+-spec crypto_curve(key_type()) -> crypto:ec_named_curve().
 crypto_curve({hybrid, DH, _KEM}) ->
     herrie_crypto:ecdh_curve(DH);
 crypto_curve(Curve) ->
@@ -128,7 +128,7 @@ crypto_curve(Curve) ->
 
 %% Public keys of the P curve are uncompressed points: exactly `dhpklen'
 %% bytes, starting with `0x04'. Secret keys are `dhlen' bytes.
--spec valid_pubkey(curve(), binary()) -> boolean().
+-spec valid_pubkey(key_type(), binary()) -> boolean().
 
 valid_pubkey({hybrid, DH, KEM}, Pub) ->
     Dhlen = herrie_crypto:dhpklen(DH),
@@ -165,7 +165,7 @@ prefix_separator() ->
 %% `<token>_<Name>.pub', for example `P384_alice.pub' or
 %% `448+MLKEM1024_my_node_1.pub'. The prefix comes from the key type, never
 %% from user input.
--spec authorized_file_name(curve(), binary() | string()) -> string().
+-spec authorized_file_name(key_type(), binary() | string()) -> string().
 authorized_file_name(Curve, Name) ->
     token(Curve) ++ ?SEPARATOR ++ to_list(Name) ++ ".pub".
 
@@ -174,7 +174,7 @@ authorized_file_name(Curve, Name) ->
 %% name. The prefix must be a key type token followed by the separator;
 %% anything else is rejected.
 -spec parse_authorized_file_name(string() | binary()) ->
-          {ok, curve(), binary()} |
+          {ok, key_type(), binary()} |
           {error, missing_prefix | unknown_curve | bad_prefix}.
 parse_authorized_file_name(Name0) ->
     Base = filename:basename(to_list(Name0), ".pub"),
