@@ -95,7 +95,7 @@ accept_matrix_hybrid_test(Config) ->
 
 run_matrix(Curve, Config) ->
     Root = ?config(root, Config),
-    Tag = noisegate_curves:token(Curve),
+    Tag = noisegate_key_type:token(Curve),
     RName = <<"resp_accept@host">>,
     IName = <<"init_accept@host">>,
     RKeys = identity(Root, "resp_" ++ Tag, RName, Curve),
@@ -118,7 +118,7 @@ run_matrix(Curve, Config) ->
         %% refuses based on the header before any key work.
         ForeignCurve = foreign_curve(Curve),
         ForeignSuite = suite_for(ForeignCurve, aesgcm_sha512),
-        ForeignTag = noisegate_curves:token(ForeignCurve),
+        ForeignTag = noisegate_key_type:token(ForeignCurve),
         ForeignIKeys = identity(Root, "init_foreign_" ++ ForeignTag, IName, ForeignCurve),
         ForeignIAuth = filename:join([Root, "init_foreign_" ++ ForeignTag, "authorized.d"]),
         %% The initiator needs a foreign-curve public key for the responder name
@@ -135,8 +135,8 @@ run_matrix(Curve, Config) ->
         file:del_dir_r(filename:join(Root, "resp_" ++ Tag)),
         file:del_dir_r(filename:join(Root, "init_" ++ Tag)),
         file:del_dir_r(filename:join(Root, "resp_foreign_" ++
-                                     noisegate_curves:token(foreign_curve(Curve)))),
-        file:del_dir_r(filename:join(Root, "init_foreign_" ++ noisegate_curves:token(foreign_curve(Curve))))
+                                     noisegate_key_type:token(foreign_curve(Curve)))),
+        file:del_dir_r(filename:join(Root, "init_foreign_" ++ noisegate_key_type:token(foreign_curve(Curve))))
     end,
     ok.
 

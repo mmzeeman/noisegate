@@ -70,7 +70,7 @@ auth_content(Curve, Name, Key) ->
 write_auth(Dir, File, Name, Key) ->
     write_auth(Dir, File, dh448, Name, Key).
 write_auth(Dir, File, Curve, Name, Key) ->
-    Token = noisegate_curves:token(Curve),
+    Token = noisegate_key_type:token(Curve),
     write_pub(Dir, Token ++ "_" ++ File, iolist_to_binary(auth_content(Curve, Name, Key))).
 
 new_pub() ->
@@ -261,9 +261,9 @@ identity_test_() ->
               [Line, _] = binary:split(Content, <<"\n">>, [global]),
               [Marker, Token, B64] = binary:split(Line, <<" ">>, [global, trim_all]),
               ?assertEqual(<<"noisegate-secret">>, Marker),
-              ?assertEqual(iolist_to_binary(noisegate_curves:token(Curve)), Token),
+              ?assertEqual(iolist_to_binary(noisegate_key_type:token(Curve)), Token),
               ?assertEqual(Sec0, base64:decode(B64)),
-              ?assertEqual(noisegate_curves:dhlen(Curve), byte_size(Sec0)),
+              ?assertEqual(noisegate_key_type:dhlen(Curve), byte_size(Sec0)),
               {ok, Info2} = noisegate_keys:load_or_generate(<<"a@h">>, O),
               ?assertNot(noisegate_keys:generated(Info2)),
               ?assertEqual(Pub0, noisegate_keys:public(Info2))
@@ -345,14 +345,14 @@ decode_stored(Path) ->
     {ok, Content} = file:read_file(Path),
     [Line, _] = binary:split(Content, <<"\n">>, [global]),
     [<<"noisegate-secret">>, Token, B64] = binary:split(Line, <<" ">>, [global, trim_all]),
-    case noisegate_curves:from_token(binary_to_list(Token)) of
+    case noisegate_key_type:from_token(binary_to_list(Token)) of
         {ok, Curve} -> {ok, Curve, base64:decode(B64)};
         error -> {error, {unknown_curve, Token}}
     end.
 
 %% Content of an identity file for `Curve' and `Secret'.
 id_file_content(Curve, Secret) ->
-    iolist_to_binary(["noisegate-secret ", noisegate_curves:token(Curve), " ",
+    iolist_to_binary(["noisegate-secret ", noisegate_key_type:token(Curve), " ",
                       base64:encode(Secret), "\n"]).
 
 watch(Dir, Parent, Loose) ->
@@ -824,7 +824,7 @@ static_authorized_keys_test_() ->
      {"hybrid tuple curves are supported by peer lookup",
       fun() ->
           Curve = {hybrid, dh448, mlkem1024},
-          K = crypto:strong_rand_bytes(noisegate_curves:pubkey_len(Curve)),
+          K = crypto:strong_rand_bytes(noisegate_key_type:pubkey_len(Curve)),
           O = #{authorized_keys => [{Curve, K, <<"a@h">>}],
                 node_name => <<"me@h">>, curve => Curve},
           ?assertEqual({ok, K}, noisegate_keys:lookup_peer(<<"a@h">>, O))

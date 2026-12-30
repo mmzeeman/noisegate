@@ -454,15 +454,15 @@ hybrid_roundtrip(Curve, Token) ->
         PubB = noisegate_keys:public(IB),
 
         %% Verify public and secret key sizes.
-        ?assertEqual(noisegate_curves:pubkey_len(Curve), byte_size(PubA)),
-        ?assertEqual(noisegate_curves:pubkey_len(Curve), byte_size(PubB)),
+        ?assertEqual(noisegate_key_type:pubkey_len(Curve), byte_size(PubA)),
+        ?assertEqual(noisegate_key_type:pubkey_len(Curve), byte_size(PubB)),
 
-        ?assertEqual(noisegate_curves:seckey_len(Curve), byte_size(noisegate_keys:secret(IA))),
-        ?assertEqual(noisegate_curves:seckey_len(Curve), byte_size(noisegate_keys:secret(IB))),
+        ?assertEqual(noisegate_key_type:seckey_len(Curve), byte_size(noisegate_keys:secret(IA))),
+        ?assertEqual(noisegate_key_type:seckey_len(Curve), byte_size(noisegate_keys:secret(IB))),
 
         %% Public keys must be structurally valid.
-        ?assert(noisegate_curves:valid_pubkey(Curve, PubA)),
-        ?assert(noisegate_curves:valid_pubkey(Curve, PubB)),
+        ?assert(noisegate_key_type:valid_pubkey(Curve, PubA)),
+        ?assert(noisegate_key_type:valid_pubkey(Curve, PubB)),
 
         %% Exchange public keys using the CLI.
         {0, _, _} = run(["add", "-" | GB], #{stdin => OutA}),
@@ -553,7 +553,7 @@ hybrid_filename_roundtrip_test() ->
     Name = <<"peer_1@example.com">>,
 
     lists:foreach(fun(Curve) ->
-                          Filename = noisegate_curves:authorized_file_name( Curve, Name),
-                          ?assertEqual( {ok, Curve, Name}, noisegate_curves:parse_authorized_file_name( Filename))
+                          Filename = noisegate_key_type:authorized_file_name( Curve, Name),
+                          ?assertEqual( {ok, Curve, Name}, noisegate_key_type:parse_authorized_file_name( Filename))
                   end,
-                  Curves).
+        Curves).

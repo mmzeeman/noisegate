@@ -99,7 +99,7 @@ handshake_suite_1(SuiteId, Config) ->
     {SuiteId, Suite, KeyType} = lists:keyfind(SuiteId, 1, ?HYBRID_SUITES),
     noisegate_replay:create_table(),
     Root = ?config(root, Config),
-    Tag = noisegate_curves:token(KeyType) ++ "_" ++ atom_to_list(Suite),
+    Tag = noisegate_key_type:token(KeyType) ++ "_" ++ atom_to_list(Suite),
     IName = <<"init_hybrid@host">>,
     RName = <<"resp_hybrid@host">>,
     IKeys = hybrid_identity(Root, "initiator_" ++ Tag, IName, KeyType),
@@ -164,7 +164,7 @@ msg_lengths_1(SuiteId, _Config) ->
     %%   K = 1568 (KEM public key length)
     %%   C = 1568 (KEM ciphertext length)
     %%   D = DH public key length (57 for 448, 97 for P384)
-    D = noisegate_curves:dhpklen(KeyType),
+    D = noisegate_key_type:dhpklen(KeyType),
     K = 1568,
     C = 1568,
     %% Msg1 formula: C + (D + K) + (D + 16) + (K + 16) + (2 + N + 16)

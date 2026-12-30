@@ -49,7 +49,7 @@ success_ik_p384(Config) ->
 success(Curve, Suite, Config) ->
     reset_authorizations(Config),
     Root = ?config(root, Config),
-    Tag = noisegate_curves:token(Curve) ++ "_" ++ atom_to_list(Suite),
+    Tag = noisegate_key_type:token(Curve) ++ "_" ++ atom_to_list(Suite),
     IName = <<"init_success@host">>,
     RName = <<"resp_success@host">>,
     IKeys = identity_keys(Root, "init_" ++ Tag, IName, Curve),

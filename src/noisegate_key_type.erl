@@ -17,7 +17,7 @@
 %% See the License for the specific language governing permissions and
 %% limitations under the License.
 
--module(noisegate_curves).
+-module(noisegate_key_type).
 
 %% Single source of the key type tokens used in Noise protocol names, key file
 %% headers and authorized-key file name prefixes, of the versioned key file

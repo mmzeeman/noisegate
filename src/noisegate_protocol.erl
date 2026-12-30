@@ -101,7 +101,7 @@
 %% is a set of these, applied to the key type of the node's own key.
 -type combo() :: chachapoly_blake2b | aesgcm_sha512.
 
--type curve() :: noisegate_curves:curve().
+-type curve() :: noisegate_key_type:curve().
 
 -spec known_suites() -> [suite()].
 known_suites() ->
@@ -132,21 +132,19 @@ suite_atom(13) -> aesgcm_sha512_p384_mlkem1024;
 suite_atom(14) -> chachapoly_blake2b_p384_mlkem1024.
 
 %% The suite table: `{KeyType, Cipher, Hash, Pattern}' per suite. The key type
-%% tokens are owned by `noisegate_curves'. Pattern is `ik' or `hybrid_ik'.
+%% tokens are owned by `noisegate_key_type'. Pattern is `ik' or `hybrid_ik'.
 -spec suite_spec(suite()) -> {curve(), herrie_cipher_state:noise_cipher(),
                               herrie_sym_state:noise_hash(), ik | hybrid_ik}.
-suite_spec(aesgcm_sha512_448) -> {dh448, 'AESGCM', sha512, ik};
-suite_spec(chachapoly_blake2b_448) -> {dh448, 'ChaChaPoly', blake2b, ik};
-suite_spec(aesgcm_sha512_p384) -> {dhp384, 'AESGCM', sha512, ik};
+suite_spec(aesgcm_sha512_448) ->       {dh448, 'AESGCM', sha512, ik};
+suite_spec(chachapoly_blake2b_448) ->  {dh448, 'ChaChaPoly', blake2b, ik};
+suite_spec(aesgcm_sha512_p384) ->      {dhp384, 'AESGCM', sha512, ik};
 suite_spec(chachapoly_blake2b_p384) -> {dhp384, 'ChaChaPoly', blake2b, ik};
-suite_spec(aesgcm_sha512_448_mlkem1024) ->
-    {{hybrid, dh448, mlkem1024}, 'AESGCM', sha512, hybrid_ik};
-suite_spec(chachapoly_blake2b_448_mlkem1024) ->
-    {{hybrid, dh448, mlkem1024}, 'ChaChaPoly', blake2b, hybrid_ik};
-suite_spec(aesgcm_sha512_p384_mlkem1024) ->
-    {{hybrid, dhp384, mlkem1024}, 'AESGCM', sha512, hybrid_ik};
-suite_spec(chachapoly_blake2b_p384_mlkem1024) ->
-    {{hybrid, dhp384, mlkem1024}, 'ChaChaPoly', blake2b, hybrid_ik}.
+
+suite_spec(aesgcm_sha512_448_mlkem1024) ->       {{hybrid, dh448, mlkem1024}, 'AESGCM', sha512, hybrid_ik};
+suite_spec(chachapoly_blake2b_448_mlkem1024) ->  {{hybrid, dh448, mlkem1024}, 'ChaChaPoly', blake2b, hybrid_ik};
+
+suite_spec(aesgcm_sha512_p384_mlkem1024) ->      {{hybrid, dhp384, mlkem1024}, 'AESGCM', sha512, hybrid_ik};
+suite_spec(chachapoly_blake2b_p384_mlkem1024) -> {{hybrid, dhp384, mlkem1024}, 'ChaChaPoly', blake2b, hybrid_ik}.
 
 -spec suite_curve(suite()) -> curve().
 suite_curve(Suite) ->
@@ -193,7 +191,7 @@ noise_name(Suite) ->
                  ik -> "Noise_IK_";
                  hybrid_ik -> "Noise_hybridIK_"
              end,
-    iolist_to_binary([Prefix, noisegate_curves:token(Curve), "_",
+    iolist_to_binary([Prefix, noisegate_key_type:token(Curve), "_",
                       atom_to_list(Cipher), "_", hash_token(Hash)]).
 
 hash_token(blake2b) -> "BLAKE2b";
@@ -215,7 +213,7 @@ msg1_length(Suite) ->
 -spec msg1_length_for_name(suite(), pos_integer()) -> pos_integer().
 msg1_length_for_name(Suite, NameLen) ->
     {Curve, _, _, Pattern} = suite_spec(Suite),
-    D = noisegate_curves:dhpklen(Curve),
+    D = noisegate_key_type:dhpklen(Curve),
     case Pattern of
         ik ->
             2 * D + 16 + (2 + NameLen + 16);
@@ -228,7 +226,7 @@ msg1_length_for_name(Suite, NameLen) ->
 -spec msg1_length_range(suite()) -> {pos_integer(), pos_integer()}.
 msg1_length_range(Suite) ->
     {Curve, _, _, Pattern} = suite_spec(Suite),
-    D = noisegate_curves:dhpklen(Curve),
+    D = noisegate_key_type:dhpklen(Curve),
     case Pattern of
         ik ->
             Base = 2 * D + 16 + 16,
@@ -243,7 +241,7 @@ msg1_length_range(Suite) ->
 -spec msg2_length(suite()) -> pos_integer().
 msg2_length(Suite) ->
     {Curve, _, _, Pattern} = suite_spec(Suite),
-    D = noisegate_curves:dhpklen(Curve),
+    D = noisegate_key_type:dhpklen(Curve),
     case Pattern of
         ik -> D + 16;
         hybrid_ik ->

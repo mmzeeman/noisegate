@@ -182,8 +182,8 @@ load_node_key(NodeName, KeyOptions0, State) ->
         {error, {curve_mismatch, Path, KeyCurve, SuiteCurve}} = Error ->
             logger:error("noisegate_dist: the configured suite ~tp needs a ~ts key, "
                          "but ~ts is a ~ts key",
-                         [Suite, noisegate_curves:token(SuiteCurve), Path,
-                          noisegate_curves:token(KeyCurve)]),
+                         [Suite, noisegate_key_type:token(SuiteCurve), Path,
+                          noisegate_key_type:token(KeyCurve)]),
             Error;
         {error, _} = Error ->
             Error

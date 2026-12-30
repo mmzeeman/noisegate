@@ -41,7 +41,7 @@
                     remote_name := binary(),
                     remote_key := binary(),
                     suite := suite(),
-                    curve := noisegate_curves:curve()}.
+                    curve := noisegate_key_type:curve()}.
 -type opts() :: map().
 
 -define(CONFIRM_AD, <<"noisegate/2 confirm">>).
@@ -273,8 +273,8 @@ log_refusal({wrong_curve, Suite, OfferedCurve, NodeCurve}) ->
     logger:warning("noisegate_hs: refused suite ~ts: offered key type ~ts, "
                    "node key type ~ts (wrong_curve)",
                    [noisegate_protocol:noise_name(Suite),
-                    noisegate_curves:token(OfferedCurve),
-                    noisegate_curves:token(NodeCurve)]);
+                    noisegate_key_type:token(OfferedCurve),
+                    noisegate_key_type:token(NodeCurve)]);
 log_refusal({cipher_hash_not_accepted, Suite}) ->
     logger:warning("noisegate_hs: refused suite ~ts: cipher/hash combination "
                    "not accepted (cipher_hash_not_accepted)",

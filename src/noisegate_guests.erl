@@ -307,7 +307,7 @@ add_input(O, Pos, Env) ->
 add_curve(O, LineCurve) ->
     OptCurve = case maps:find(curve, O) of
                    {ok, Str} ->
-                       case noisegate_curves:from_token(string:trim(Str)) of
+                       case noisegate_key_type:from_token(string:trim(Str)) of
                            {ok, C} -> C;
                            error -> throw({usage, "unknown curve: " ++ printable(Str)})
                        end;
@@ -316,7 +316,7 @@ add_curve(O, LineCurve) ->
                end,
     case {OptCurve, LineCurve} of
         {undefined, undefined} ->
-            noisegate_curves:default();
+            noisegate_key_type:default();
         {undefined, Curve} ->
             Curve;
         {Curve, undefined} ->
@@ -325,8 +325,8 @@ add_curve(O, LineCurve) ->
             Curve;
         {Opt, Line} ->
             throw({usage, io_lib:format("curve mismatch: --curve ~ts but the input line "
-                                        "says ~ts", [noisegate_curves:token(Opt),
-                                                     noisegate_curves:token(Line)])})
+                                        "says ~ts", [noisegate_key_type:token(Opt),
+                                                     noisegate_key_type:token(Line)])})
     end.
 
 %% Splits the input into one entry line
@@ -345,7 +345,7 @@ entry_line(Line) ->
     Trimmed = string:trim(Line),
     case string:lexemes(Trimmed, " \t") of
         ["noisegate-" ++ CurveStr, K, N | C] ->
-            case noisegate_curves:from_token(CurveStr) of
+            case noisegate_key_type:from_token(CurveStr) of
                 {ok, Curve} ->
                     {N, K, case C of [] -> none; _ -> lists:flatten(lists:join(" ", C)) end,
                      Curve};
@@ -468,7 +468,7 @@ cmd_show(O, Pos) ->
                 true ->
                     {0, [[F, "\n"] || F <- fingerprints(Entries)], []};
                 false ->
-                    Blocks = [["name: ", N, "\ncurve: ", noisegate_curves:token(Cu),
+                    Blocks = [["name: ", N, "\ncurve: ", noisegate_key_type:token(Cu),
                                "\nfingerprint: ", F, "\nkey: ", base64:encode(K),
                                "\ncomment: ", C, "\nfile: ", File, "\ndirectory: ", D, "\n"]
                               || #{name := N, fingerprint := F, key := K, curve := Cu,
@@ -562,7 +562,7 @@ valid_name(Str) ->
 %% Exactly dhpklen bytes of `Curve`, in canonical padded base64.
 decode_key(Str, Curve) ->
     Bin = unicode:characters_to_binary(Str),
-    case noisegate_curves:pubkey_len(Curve) of
+    case noisegate_key_type:pubkey_len(Curve) of
         Len ->
             try base64:decode(Bin) of
                 Key when byte_size(Key) =:= Len ->
@@ -608,7 +608,7 @@ keys_opts(O, Node) ->
            end,
     WithCurve = case maps:find(curve, O) of
                     {ok, Str} ->
-                        case noisegate_curves:from_token(string:trim(Str)) of
+                        case noisegate_key_type:from_token(string:trim(Str)) of
                             {ok, C} -> Base#{curve => C};
                             error -> throw({usage, "unknown curve: " ++ printable(Str)})
                         end;
@@ -663,13 +663,13 @@ format_reason({unknown_curve, Path, Token}) ->
                   "448+MLKEM1024 and P384+MLKEM1024", [Path, Token]);
 format_reason({bad_key_length, Path, Curve, Expected}) ->
     io_lib:format("~ts does not hold a ~b-byte key for curve ~ts",
-                  [Path, Expected, noisegate_curves:token(Curve)]);
+                  [Path, Expected, noisegate_key_type:token(Curve)]);
 format_reason({curve_mismatch, Path, KeyCurve, SuiteCurve}) ->
     io_lib:format("~ts holds a ~ts key, but the configured suite uses ~ts; regenerate the key "
                   "or configure a suite on curve ~ts",
-                  [Path, noisegate_curves:token(KeyCurve),
-                   noisegate_curves:token(SuiteCurve),
-                   noisegate_curves:token(KeyCurve)]);
+                  [Path, noisegate_key_type:token(KeyCurve),
+                   noisegate_key_type:token(SuiteCurve),
+                   noisegate_key_type:token(KeyCurve)]);
 format_reason({mkdir_failed, Reason, Dir}) ->
     io_lib:format("cannot create directory ~ts: ~ts", [Dir, file:format_error(Reason)]);
 format_reason({write_failed, Reason, Path}) ->
