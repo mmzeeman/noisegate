@@ -1,9 +1,9 @@
-%% @author Maas-Maarten Zeeman <mmzeeman@xs4all.nl>
-%% @copyright 2026 Maas-Maarten Zeeman
+%% @author MM Zeeman <mm@z33m4n.nl>
+%% @copyright 2026 MM Zeeman
 %% @doc Noise IK and hybridIK handshake over a passive raw gen_tcp socket.
 %% @end
 
-%% Copyright 2026 Maas-Maarten Zeeman <mmzeeman@xs4all.nl>
+%% Copyright 2026 MM Zeeman <mm@z33m4n.nl>
 %%
 %% Licensed under the Apache License, Version 2.0 (the "License");
 %% you may not use this file except in compliance with the License.

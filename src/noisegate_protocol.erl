@@ -1,9 +1,9 @@
-%% @author Maas-Maarten Zeeman <mmzeeman@xs4all.nl>
-%% @copyright 2026 Maas-Maarten Zeeman
+%% @author MM Zeeman <mm@z33m4n.nl>
+%% @copyright 2026 MM Zeeman
 %% @doc Pure wire format helpers for the noisegate handshake.
 %% @end
 
-%% Copyright 2026 Maas-Maarten Zeeman <mmzeeman@xs4all.nl>
+%% Copyright 2026 MM Zeeman <mm@z33m4n.nl>
 %%
 %% Licensed under the Apache License, Version 2.0 (the "License");
 %% you may not use this file except in compliance with the License.
@@ -18,10 +18,6 @@
 %% limitations under the License.
 
 -module(noisegate_protocol).
-
--ifdef(TEST).
--export([unpad/2]).
--endif.
 
 -export([
     hello_header/1,
@@ -71,6 +67,10 @@
     rx_start/1,
     rx_feed/2
 ]).
+
+-ifdef(TEST).
+-export([unpad/2]).
+-endif.
 
 -export_type([
     sender/0,
