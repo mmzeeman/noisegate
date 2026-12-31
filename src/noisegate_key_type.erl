@@ -57,12 +57,12 @@
 
 %% The default key type for key generation; the type of the default suite
 %% (`aesgcm_sha512_448').
--define(DEFAULT_CURVE, dh448).
+-define(DEFAULT_KEY_TYPE, dh448).
 
 %% The key type new keys get when no `key_type' or `suite' is configured.
 -spec default() -> key_type().
 default() ->
-    ?DEFAULT_CURVE.
+    ?DEFAULT_KEY_TYPE.
 
 -spec all() -> [key_type()].
 all() ->
