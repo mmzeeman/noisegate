@@ -41,15 +41,7 @@ end_per_suite(Config) ->
     ok.
 
 init_per_testcase(Case, Config) ->
-    case Case of
-        hybrid_distribution_roundtrip ->
-            case mlkem_supported() of
-                true -> init_per_testcase_1(Case, Config);
-                false -> {skip, "ML-KEM-1024 not supported"}
-            end;
-        _ ->
-            init_per_testcase_1(Case, Config)
-    end.
+    init_per_testcase_1(Case, Config).
 
 init_per_testcase_1(Case, Config) ->
     Root = temp_dir("noisegate_dist_" ++ atom_to_list(Case)),
@@ -58,7 +50,7 @@ init_per_testcase_1(Case, Config) ->
                             [{"suite", "aesgcm_sha512_448_mlkem1024"}];
                         rekey -> [{"rekey_after", "frames:50"}];
                         isolated_settings ->
-                            [{"suite", "chachapoly_blake2b_448"},
+                            [{"suite", "chachapoly_blake2b_448_mlkem1024"},
                              {"accept_suites",
                               "chachapoly_blake2b,aesgcm_sha512"}];
                         _ -> []
@@ -70,7 +62,7 @@ init_per_testcase_1(Case, Config) ->
                         max_pending -> [{"max_pending", "2"}];
                         rekey -> [{"rekey_after", "frames:50"}];
                         isolated_settings ->
-                            [{"suite", "aesgcm_sha512_448"},
+                            [{"suite", "aesgcm_sha256_25519_mlkem768"},
                              {"accept_suites",
                               "chachapoly_blake2b,aesgcm_sha512"}];
                         _ -> []
@@ -172,7 +164,7 @@ unauthorized_and_name_binding(Config) ->
         noisegate_keys:add_peer(NameC, noisegate_keys:public(KeyC),
                               #{authorized_dirs => ?config(auth_a, Config),
                                 node_name => ?config(name_a, Config),
-                                curve => noisegate_keys:curve(KeyC)}),
+                                key_type => noisegate_keys:key_type(KeyC)}),
     ?assertEqual(pang, peer:call(PeerA, net_adm, ping, [NodeC])),
     ?assert(log_contains(PeerC, "Add to the authorized directory")),
     ?assert(log_contains(PeerA, "connection failed")),
@@ -181,7 +173,7 @@ unauthorized_and_name_binding(Config) ->
                                     noisegate_keys:public(?config(key_a, Config)),
                                     #{authorized_dirs => AuthC,
                                       node_name => NameC,
-                                      curve => noisegate_keys:curve(
+                                      key_type => noisegate_keys:key_type(
                                                 ?config(key_a, Config))}),
     ?assertEqual(pang, peer:call(PeerC, net_adm, ping, [NodeA])),
     ?assert(log_contains(PeerA, "Add to the authorized directory")),
@@ -195,7 +187,7 @@ unauthorized_and_name_binding(Config) ->
     {ok, _} = noisegate_keys:add_peer(WrongName, noisegate_keys:public(KeyA),
                                     #{authorized_dirs => AuthB,
                                       node_name => ?config(name_b, Config),
-                                      curve => noisegate_keys:curve(KeyA)}),
+                                      key_type => noisegate_keys:key_type(KeyA)}),
     ?assertEqual(pang, peer:call(PeerA, net_adm, ping,
                                  [?config(node_b, Config)])),
     ?assert(log_contains(PeerB, "peer authorization failed")),
@@ -203,20 +195,20 @@ unauthorized_and_name_binding(Config) ->
 
 supported_suites(Config) ->
     Root = ?config(case_root, Config),
-    %% The suites on the default curve (448).
-    Suites = ["chachapoly_blake2b_448", "aesgcm_sha512_448"],
+    %% The suites on the default key type (25519+MLKEM768).
+    Suites = ["chachapoly_blake2s_25519_mlkem768", "aesgcm_sha256_25519_mlkem768"],
     lists:foreach(
       fun(Suite) ->
               Pair = start_pair(Root, "suite_" ++ Suite,
                                 [{"suite", Suite}],
                                 [{"accept_suites",
-                                  "chachapoly_blake2b,aesgcm_sha512"}]),
+                                  "chachapoly_blake2s,aesgcm_sha256"}]),
               {PeerA, _NodeA, _PeerB, NodeB} = Pair,
               ?assertEqual(pong, peer:call(PeerA, net_adm, ping, [NodeB])),
               stop_pair(Pair)
       end, Suites),
     DefaultOnly = start_pair(Root, "suite_reject",
-                             [{"suite", "chachapoly_blake2b_448"}], []),
+                             [{"suite", "chachapoly_blake2s_25519_mlkem768"}], []),
     {PeerA1, _NodeA1, _PeerB1, NodeB1} = DefaultOnly,
     ?assertEqual(pang, peer:call(PeerA1, net_adm, ping, [NodeB1])),
     stop_pair(DefaultOnly),
@@ -293,7 +285,7 @@ idle_disconnect_reconnect_and_revocation(Config) ->
                                     noisegate_keys:public(?config(key_b, Config)),
                                     #{authorized_dirs => ?config(auth_a, Config),
                                       node_name => ?config(name_a, Config),
-                                      curve => noisegate_keys:curve(
+                                      key_type => noisegate_keys:key_type(
                                                 ?config(key_b, Config))}),
     ?assertEqual(pong, peer:call(PeerB, net_adm, ping, [NodeA])),
     ok.
@@ -416,8 +408,8 @@ isolated_settings(Config) ->
     ?assertMatch({ok, _}, peer:call(PeerA, noisegate_dist_config, key_info, [])),
     ?assertEqual({error, not_ready},
                  peer:call(PeerA, noisegate_dist_config, get, [settings])),
-    ?assertEqual(chachapoly_blake2b_448, SuiteA),
-    ?assertEqual(aesgcm_sha512_448, SuiteB),
+    ?assertEqual(chachapoly_blake2s_25519_mlkem768, SuiteA),
+    ?assertEqual(aesgcm_sha256_25519_mlkem768, SuiteB),
     ?assertNotEqual(DirA, DirB),
     ?assertEqual(pong, peer:call(PeerA, net_adm, ping, [NodeB], 30000)),
     ?assertEqual(pong, peer:call(PeerB, net_adm, ping, [NodeA], 30000)),
@@ -490,9 +482,9 @@ optfile_cli_precedence_start(Config) ->
     Dir = filename:join(Root, "cli_precedence_dir"),
     ok = filelib:ensure_dir(filename:join(Dir, "marker")),
     CliOptfile = write_optfile(Root, "cli_precedence_cli",
-                               [{dir, Dir}, {suite, aesgcm_sha512_448}]),
+                               [{dir, Dir}, {suite, aesgcm_sha256_25519_mlkem768}]),
     EnvOptfile = write_optfile(Root, "cli_precedence_env",
-                               [{dir, Dir}, {suite, chachapoly_blake2b_448}]),
+                               [{dir, Dir}, {suite, chachapoly_blake2s_25519_mlkem768}]),
     Previous = os:getenv("NOISEGATE_OPTFILE"),
     true = os:putenv("NOISEGATE_OPTFILE", EnvOptfile),
     try
@@ -502,7 +494,7 @@ optfile_cli_precedence_start(Config) ->
                               "-eval", "noisegate_dist_SUITE:print_startup_suite()."]),
         ?assertEqual(0, Status),
         ?assertNotEqual(nomatch,
-                        binary:match(Output, <<"STARTUP_SUITE=aesgcm_sha512_448">>))
+                        binary:match(Output, <<"STARTUP_SUITE=aesgcm_sha256_25519_mlkem768">>))
     after
         case Previous of
             false -> os:unsetenv("NOISEGATE_OPTFILE");
@@ -791,9 +783,9 @@ start_node(Root, Suffix, ExtraSettings) ->
     Dir = filename:join(Root, atom_to_list(Name)),
     AuthDir = filename:join(Dir, "authorized.d"),
     ok = filelib:ensure_dir(filename:join(AuthDir, "marker")),
-    Curve = configured_curve(ExtraSettings),
+    KeyType = configured_key_type(ExtraSettings),
     {ok, Keys} = noisegate_keys:load_or_generate(
-                   NodeName, #{dir => Dir, generate => true, curve => Curve}),
+                   NodeName, #{dir => Dir, generate => true, key_type => KeyType}),
     Pa = code:get_path(),
     Optfile = write_optfile(Root, Name,
                             [{dir, Dir}, {authorized_dirs, [AuthDir]},
@@ -817,23 +809,16 @@ start_node(Root, Suffix, ExtraSettings) ->
                            connection => standard_io, args => Args}),
     {Peer, Node, NodeName, Dir, AuthDir, Keys}.
 
-configured_curve(ExtraSettings) ->
+configured_key_type(ExtraSettings) ->
     case proplists:get_value("suite", ExtraSettings) of
         undefined ->
-            dh448;
+            {hybrid, dh25519, mlkem768};
         SuiteName ->
             case [Suite || Suite <- noisegate_protocol:known_suites(),
                            atom_to_list(Suite) =:= SuiteName] of
-                [Suite] -> noisegate_protocol:suite_curve(Suite);
+                [Suite] -> noisegate_protocol:suite_key_type(Suite);
                 [] -> ct:fail({unknown_suite, SuiteName})
             end
-    end.
-
-mlkem_supported() ->
-    try crypto:supports(kems) of
-        Kems -> lists:member(mlkem1024, Kems)
-    catch
-        error:function_clause -> false
     end.
 
 start_plain_node(Root) ->
@@ -861,7 +846,7 @@ authorize(Name, Keys, AuthDir) ->
     {ok, Path} = noisegate_keys:add_peer(Name, noisegate_keys:public(Keys),
                                        #{authorized_dirs => AuthDir,
                                          node_name => Name,
-                                         curve => noisegate_keys:curve(Keys)}),
+                                         key_type => noisegate_keys:key_type(Keys)}),
     Path.
 
 install_log_capture(Peer) ->

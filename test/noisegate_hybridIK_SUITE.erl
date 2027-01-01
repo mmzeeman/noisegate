@@ -1,28 +1,34 @@
-%% Loopback integration tests for the hybridIK (DH + ML-KEM-1024) suites.
+%% Loopback integration tests for the hybridIK (DH + ML-KEM) suites.
 %%
-%% Tests the four hybrid suites (IDs 11-14):
-%%   11: Noise_hybridIK_448+MLKEM1024_AESGCM_SHA512
-%%   12: Noise_hybridIK_448+MLKEM1024_ChaChaPoly_BLAKE2b
-%%   13: Noise_hybridIK_P384+MLKEM1024_AESGCM_SHA512
-%%   14: Noise_hybridIK_P384+MLKEM1024_ChaChaPoly_BLAKE2b
+%% Tests all six hybrid suites (IDs 1-6):
+%%   1: Noise_hybridIK_25519+MLKEM768_AESGCM_SHA256
+%%   2: Noise_hybridIK_25519+MLKEM768_ChaChaPoly_BLAKE2s
+%%   3: Noise_hybridIK_448+MLKEM1024_AESGCM_SHA512
+%%   4: Noise_hybridIK_448+MLKEM1024_ChaChaPoly_BLAKE2b
+%%   5: Noise_hybridIK_P384+MLKEM1024_AESGCM_SHA512
+%%   6: Noise_hybridIK_P384+MLKEM1024_ChaChaPoly_BLAKE2b
 %%
-%% Hybrid suites need OTP 28.1+ with OpenSSL 3.5+ for ML-KEM. When ML-KEM is
-%% missing the tests skip with a message, unless NOISEGATE_REQUIRE_MLKEM=1
-%% is set, in which case a missing KEM is a failure.
+%% Hybrid suites need OTP 28.1+ with OpenSSL 3.5+ for ML-KEM.
 -module(noisegate_hybridIK_SUITE).
 
 -include_lib("common_test/include/ct.hrl").
 -include_lib("eunit/include/eunit.hrl").
 
 -define(HYBRID_SUITES,
-        [{11, aesgcm_sha512_448_mlkem1024, {hybrid, dh448, mlkem1024}},
-         {12, chachapoly_blake2b_448_mlkem1024, {hybrid, dh448, mlkem1024}},
-         {13, aesgcm_sha512_p384_mlkem1024, {hybrid, dhp384, mlkem1024}},
-         {14, chachapoly_blake2b_p384_mlkem1024, {hybrid, dhp384, mlkem1024}}]).
+        [{1, aesgcm_sha256_25519_mlkem768, {hybrid, dh25519, mlkem768}},
+         {2, chachapoly_blake2s_25519_mlkem768, {hybrid, dh25519, mlkem768}},
+         {3, aesgcm_sha512_448_mlkem1024, {hybrid, dh448, mlkem1024}},
+         {4, chachapoly_blake2b_448_mlkem1024, {hybrid, dh448, mlkem1024}},
+         {5, aesgcm_sha512_p384_mlkem1024, {hybrid, dhp384, mlkem1024}},
+         {6, chachapoly_blake2b_p384_mlkem1024, {hybrid, dhp384, mlkem1024}}]).
 
 %% Expected Noise protocol names (literal table, per the work description).
 -define(NOISE_NAMES,
-        [{aesgcm_sha512_448_mlkem1024,
+        [{aesgcm_sha256_25519_mlkem768,
+          <<"Noise_hybridIK_25519+MLKEM768_AESGCM_SHA256">>},
+         {chachapoly_blake2s_25519_mlkem768,
+          <<"Noise_hybridIK_25519+MLKEM768_ChaChaPoly_BLAKE2s">>},
+         {aesgcm_sha512_448_mlkem1024,
           <<"Noise_hybridIK_448+MLKEM1024_AESGCM_SHA512">>},
          {chachapoly_blake2b_448_mlkem1024,
           <<"Noise_hybridIK_448+MLKEM1024_ChaChaPoly_BLAKE2b">>},
@@ -33,41 +39,32 @@
 
 -export([all/0, init_per_suite/1, end_per_suite/1]).
 -export([noise_names/1,
-         handshake_suite_11/1, handshake_suite_12/1,
-         handshake_suite_13/1, handshake_suite_14/1,
-         msg_lengths_suite_11/1, msg_lengths_suite_12/1,
-         msg_lengths_suite_13/1, msg_lengths_suite_14/1,
+         handshake_suite_1/1, handshake_suite_2/1,
+         handshake_suite_3/1, handshake_suite_4/1,
+         handshake_suite_5/1, handshake_suite_6/1,
+         msg_lengths_suite_1/1, msg_lengths_suite_2/1,
+         msg_lengths_suite_3/1, msg_lengths_suite_4/1,
+         msg_lengths_suite_5/1, msg_lengths_suite_6/1,
          wrong_responder_key/1]).
 
 all() ->
     [noise_names,
-     handshake_suite_11, handshake_suite_12,
-     handshake_suite_13, handshake_suite_14,
-     msg_lengths_suite_11, msg_lengths_suite_12,
-     msg_lengths_suite_13, msg_lengths_suite_14,
+     handshake_suite_1, handshake_suite_2,
+     handshake_suite_3, handshake_suite_4,
+     handshake_suite_5, handshake_suite_6,
+     msg_lengths_suite_1, msg_lengths_suite_2,
+     msg_lengths_suite_3, msg_lengths_suite_4,
+     msg_lengths_suite_5, msg_lengths_suite_6,
      wrong_responder_key].
 
 init_per_suite(Config) ->
-    case mlkem_supported() of
-        true ->
-            Root = filename:join("/tmp", "noisegate_hybridik_" ++
-                                 integer_to_list(erlang:unique_integer([positive]))),
-            ok = file:make_dir(Root),
-            [{root, Root} | Config];
-        false ->
-            case os:getenv("NOISEGATE_REQUIRE_MLKEM") of
-                "1" ->
-                    ct:fail("ML-KEM is required (NOISEGATE_REQUIRE_MLKEM=1) but not supported");
-                _ ->
-                    {skip, "ML-KEM not supported (need OTP 28.1+ with OpenSSL 3.5+)"}
-            end
-    end.
+    Root = filename:join("/tmp", "noisegate_hybridik_" ++
+                         integer_to_list(erlang:unique_integer([positive]))),
+    ok = file:make_dir(Root),
+    [{root, Root} | Config].
 
 end_per_suite(Config) ->
-    case ?config(root, Config) of
-        undefined -> ok;
-        Root -> file:del_dir_r(Root)
-    end.
+    file:del_dir_r(?config(root, Config)).
 
 %%%
 %%% Noise name verification
@@ -84,18 +81,14 @@ noise_names(_Config) ->
 %%% Loopback handshake tests
 %%%
 
-handshake_suite_11(Config) -> handshake_suite(11, Config).
-handshake_suite_12(Config) -> handshake_suite(12, Config).
-handshake_suite_13(Config) -> handshake_suite(13, Config).
-handshake_suite_14(Config) -> handshake_suite(14, Config).
+handshake_suite_1(Config) -> handshake_suite(1, Config).
+handshake_suite_2(Config) -> handshake_suite(2, Config).
+handshake_suite_3(Config) -> handshake_suite(3, Config).
+handshake_suite_4(Config) -> handshake_suite(4, Config).
+handshake_suite_5(Config) -> handshake_suite(5, Config).
+handshake_suite_6(Config) -> handshake_suite(6, Config).
 
 handshake_suite(SuiteId, Config) ->
-    case mlkem_supported() of
-        true -> handshake_suite_1(SuiteId, Config);
-        false -> {skip, "ML-KEM-1024 not supported"}
-    end.
-
-handshake_suite_1(SuiteId, Config) ->
     {SuiteId, Suite, KeyType} = lists:keyfind(SuiteId, 1, ?HYBRID_SUITES),
     noisegate_replay:create_table(),
     Root = ?config(root, Config),
@@ -125,8 +118,8 @@ handshake_suite_1(SuiteId, Config) ->
         ?assertEqual(Suite, maps:get(suite, IResult)),
         ?assertEqual(Suite, maps:get(suite, RResult)),
         %% Both sides report the right key type
-        ?assertEqual(KeyType, maps:get(curve, IResult)),
-        ?assertEqual(KeyType, maps:get(curve, RResult)),
+        ?assertEqual(KeyType, maps:get(key_type, IResult)),
+        ?assertEqual(KeyType, maps:get(key_type, RResult)),
         %% One packet in each direction decrypts
         Payload = crypto:strong_rand_bytes(4096),
         ?assertEqual([Payload],
@@ -147,26 +140,23 @@ handshake_suite_1(SuiteId, Config) ->
 %%% Message length formula tests
 %%%
 
-msg_lengths_suite_11(Config) -> msg_lengths(11, Config).
-msg_lengths_suite_12(Config) -> msg_lengths(12, Config).
-msg_lengths_suite_13(Config) -> msg_lengths(13, Config).
-msg_lengths_suite_14(Config) -> msg_lengths(14, Config).
+msg_lengths_suite_1(Config) -> msg_lengths(1, Config).
+msg_lengths_suite_2(Config) -> msg_lengths(2, Config).
+msg_lengths_suite_3(Config) -> msg_lengths(3, Config).
+msg_lengths_suite_4(Config) -> msg_lengths(4, Config).
+msg_lengths_suite_5(Config) -> msg_lengths(5, Config).
+msg_lengths_suite_6(Config) -> msg_lengths(6, Config).
 
-msg_lengths(SuiteId, Config) ->
-    case mlkem_supported() of
-        true -> msg_lengths_1(SuiteId, Config);
-        false -> {skip, "ML-KEM-1024 not supported"}
-    end.
-
-msg_lengths_1(SuiteId, _Config) ->
+msg_lengths(SuiteId, _Config) ->
     {SuiteId, Suite, KeyType} = lists:keyfind(SuiteId, 1, ?HYBRID_SUITES),
-    %% For hybridIK with ML-KEM-1024:
-    %%   K = 1568 (KEM public key length)
-    %%   C = 1568 (KEM ciphertext length)
-    %%   D = DH public key length (57 for 448, 97 for P384)
+    {_, _, KEM} = KeyType,
+    %% For hybridIK:
+    %%   D = DH public key length
+    %%   K = KEM public key length (from herrie_kem)
+    %%   C = KEM ciphertext length (from herrie_kem)
     D = noisegate_key_type:dhpklen(KeyType),
-    K = 1568,
-    C = 1568,
+    K = herrie_kem:public_key_len(KEM),
+    C = herrie_kem:ciphertext_len(KEM),
     %% Msg1 formula: C + (D + K) + (D + 16) + (K + 16) + (2 + N + 16)
     %% With N = 3 (minimum name length):
     N = 3,
@@ -187,16 +177,10 @@ msg_lengths_1(SuiteId, _Config) ->
 %%%
 
 wrong_responder_key(Config) ->
-    case mlkem_supported() of
-        true -> wrong_responder_key_1(Config);
-        false -> {skip, "ML-KEM-1024 not supported"}
-    end.
-
-wrong_responder_key_1(Config) ->
     noisegate_replay:create_table(),
     Root = ?config(root, Config),
-    KeyType = {hybrid, dh448, mlkem1024},
-    Suite = aesgcm_sha512_448_mlkem1024,
+    KeyType = {hybrid, dh25519, mlkem768},
+    Suite = aesgcm_sha256_25519_mlkem768,
     Tag = "wrongkey",
     IName = <<"init_wrong@host">>,
     RName = <<"resp_wrong@host">>,
@@ -230,22 +214,15 @@ wrong_responder_key_1(Config) ->
 %%% Helpers
 %%%
 
-mlkem_supported() ->
-    try crypto:supports(kems) of
-        Kems -> lists:member(mlkem1024, Kems)
-    catch
-        error:function_clause -> false
-    end.
-
 hybrid_identity(Root, Label, Name, KeyType) ->
     Dir = filename:join(Root, Label),
-    {ok, Keys} = noisegate_keys:load_or_generate(Name, #{dir => Dir, curve => KeyType}),
+    {ok, Keys} = noisegate_keys:load_or_generate(Name, #{dir => Dir, key_type => KeyType}),
     Keys.
 
 add_peer(Name, Public, AuthDir, KeyType) ->
     {ok, _Path} = noisegate_keys:add_peer(Name, Public,
                                         #{authorized_dirs => [AuthDir],
-                                          node_name => Name, curve => KeyType}),
+                                          node_name => Name, key_type => KeyType}),
     ok.
 
 initiator_opts(Name, AuthDir, Suite) ->

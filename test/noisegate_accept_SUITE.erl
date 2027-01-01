@@ -7,13 +7,13 @@
 %%   R1  a node's key type is the key type of its own key; a configured suite
 %%       of another key type is a startup error
 %%   R2  the initiator offers node key type + one combination
-%%   R3  an offer of another key type is refused (`wrong_curve`) regardless
+%%   R3  an offer of another key type is refused (`wrong_key_type`) regardless
 %%       of the accept list
 %%   R4  an offer of the node key type is accepted only when its cipher/hash
 %%       combination is on the accept list (`cipher_hash_not_accepted`)
 %%   R5  refusals happen before any key material work (no DH, no decryption);
 %%       the responder closes without sending handshake data
-%%   R6  refusals log and return `wrong_curve` (naming the offered suite and
+%%   R6  refusals log and return `wrong_key_type` (naming the offered suite and
 %%       both key types) or `cipher_hash_not_accepted` (naming the offered
 %%       suite); the initiator error does not depend on parsing a reply
 %%   R7  a refused connection fails within the connect timeout, never hangs,
@@ -22,33 +22,33 @@
 %%       file and both key types, never silently skipped
 %%   R9  no refusal or error output contains private key material
 %%
-%% The matrix runs once per classic key type (dh448, dhp384) and hybrid key
-%% type as the responder key type. The accept lists rotate so every
-%% cipher/hash combination is accepted at least once and refused at least once
-%% across each matrix.
+%% The matrix runs once per hybrid key type as the responder key type. The
+%% accept lists rotate so every cipher/hash combination is accepted at least
+%% once and refused at least once across each matrix.
 -module(noisegate_accept_SUITE).
 
 -include_lib("common_test/include/ct.hrl").
 -include_lib("eunit/include/eunit.hrl").
 
 -export([all/0, init_per_suite/1, end_per_suite/1]).
--export([accept_matrix_dh448_test/1, accept_matrix_dhp384_test/1,
-         accept_matrix_hybrid_test/1,
+-export([accept_matrix_25519_test/1, accept_matrix_448_test/1,
+         accept_matrix_p384_test/1,
          refusal_precedes_key_work_test/1, refusal_is_bounded_test/1,
          foreign_authorized_key_startup_test/1,
-         suite_curve_mismatch_startup_test/1,
+         suite_key_type_mismatch_startup_test/1,
          refusal_output_has_no_secrets_test/1]).
 
--define(CLASSIC_CURVES, [dh448, dhp384]).
+-define(KEY_TYPES, [{hybrid, dh25519, mlkem768},
+                    {hybrid, dh448, mlkem1024},
+                    {hybrid, dhp384, mlkem1024}]).
 -define(HANDSHAKE_TIMEOUT_MS, 2000).
 -define(ROW_TIME_LIMIT_MS, 3000).
 
 all() ->
-    [accept_matrix_dh448_test, accept_matrix_dhp384_test,
-     accept_matrix_hybrid_test,
+    [accept_matrix_25519_test, accept_matrix_448_test, accept_matrix_p384_test,
      refusal_precedes_key_work_test, refusal_is_bounded_test,
      foreign_authorized_key_startup_test,
-     suite_curve_mismatch_startup_test,
+     suite_key_type_mismatch_startup_test,
      refusal_output_has_no_secrets_test].
 
 init_per_suite(Config) ->
@@ -64,91 +64,81 @@ end_per_suite(Config) ->
 %% node accepts on its own key type. Rotated per key type so that, over the
 %% whole matrix, every combination is accepted at least once and refused at
 %% least once.
-accept_list(dh448) -> [aesgcm_sha512];
-accept_list(dhp384) -> [chachapoly_blake2b];
-accept_list({hybrid, DH, mlkem1024}) ->
-    accept_list(DH).
+accept_list({hybrid, dh25519, mlkem768}) -> [aesgcm_sha256];
+accept_list({hybrid, dh448, mlkem1024}) -> [aesgcm_sha512];
+accept_list({hybrid, dhp384, mlkem1024}) -> [chachapoly_blake2b].
 
 %% The cipher/hash combinations available on each key type.
-curve_combos(dh448) -> [aesgcm_sha512, chachapoly_blake2b];
-curve_combos(dhp384) -> [aesgcm_sha512, chachapoly_blake2b];
-curve_combos({hybrid, _, mlkem1024}) ->
-    [aesgcm_sha512, chachapoly_blake2b].
+key_type_combos({hybrid, dh25519, mlkem768}) -> [aesgcm_sha256, chachapoly_blake2s];
+key_type_combos({hybrid, dh448, mlkem1024}) -> [aesgcm_sha512, chachapoly_blake2b];
+key_type_combos({hybrid, dhp384, mlkem1024}) -> [aesgcm_sha512, chachapoly_blake2b].
 
 %% The foreign key type offered to this node key type.
-foreign_curve(dh448) -> dhp384;
-foreign_curve(dhp384) -> dh448;
-foreign_curve({hybrid, dh448, mlkem1024}) -> {hybrid, dhp384, mlkem1024};
-foreign_curve({hybrid, dhp384, mlkem1024}) -> {hybrid, dh448, mlkem1024}.
+foreign_key_type({hybrid, dh25519, mlkem768}) -> {hybrid, dh448, mlkem1024};
+foreign_key_type({hybrid, dh448, mlkem1024}) -> {hybrid, dhp384, mlkem1024};
+foreign_key_type({hybrid, dhp384, mlkem1024}) -> {hybrid, dh25519, mlkem768}.
 
-accept_matrix_dh448_test(Config) -> run_matrix(dh448, Config).
-accept_matrix_dhp384_test(Config) -> run_matrix(dhp384, Config).
+accept_matrix_25519_test(Config) -> run_matrix({hybrid, dh25519, mlkem768}, Config).
+accept_matrix_448_test(Config) -> run_matrix({hybrid, dh448, mlkem1024}, Config).
+accept_matrix_p384_test(Config) -> run_matrix({hybrid, dhp384, mlkem1024}, Config).
 
-accept_matrix_hybrid_test(Config) ->
-    case mlkem_supported() of
-        true ->
-            run_matrix({hybrid, dh448, mlkem1024}, Config),
-            run_matrix({hybrid, dhp384, mlkem1024}, Config);
-        false ->
-            {skip, "ML-KEM-1024 not supported"}
-    end.
-
-run_matrix(Curve, Config) ->
+run_matrix(KeyType, Config) ->
     Root = ?config(root, Config),
-    Tag = noisegate_key_type:token(Curve),
+    Tag = noisegate_key_type:token(KeyType),
     RName = <<"resp_accept@host">>,
     IName = <<"init_accept@host">>,
-    RKeys = identity(Root, "resp_" ++ Tag, RName, Curve),
-    IKeys = identity(Root, "init_" ++ Tag, IName, Curve),
+    RKeys = identity(Root, "resp_" ++ Tag, RName, KeyType),
+    IKeys = identity(Root, "init_" ++ Tag, IName, KeyType),
     RAuth = filename:join([Root, "resp_" ++ Tag, "authorized.d"]),
     IAuth = filename:join([Root, "init_" ++ Tag, "authorized.d"]),
-    ok = add_peer(RName, noisegate_keys:public(RKeys), IAuth, Curve),
-    ok = add_peer(IName, noisegate_keys:public(IKeys), RAuth, Curve),
+    ok = add_peer(RName, noisegate_keys:public(RKeys), IAuth, KeyType),
+    ok = add_peer(IName, noisegate_keys:public(IKeys), RAuth, KeyType),
     try
-        %% Same-curve offers against the accept list
+        %% Same-key-type offers against the accept list
         lists:foreach(
           fun(Combo) ->
-                  Suite = suite_for(Curve, Combo),
-                  Accepted = lists:member(Combo, accept_list(Curve)),
-                  run_accept_row(Curve, Suite, Accepted, RName, IName,
+                  Suite = suite_for(KeyType, Combo),
+                  Accepted = lists:member(Combo, accept_list(KeyType)),
+                  run_accept_row(KeyType, Suite, Accepted, RName, IName,
                                  RKeys, IKeys, RAuth, IAuth)
-          end, curve_combos(Curve)),
+          end, key_type_combos(KeyType)),
         %% Foreign key type offer: the initiator must use keys of the foreign
-        %% curve so it can actually send the hello header; the responder
+        %% key type so it can actually send the hello header; the responder
         %% refuses based on the header before any key work.
-        ForeignCurve = foreign_curve(Curve),
-        ForeignSuite = suite_for(ForeignCurve, aesgcm_sha512),
-        ForeignTag = noisegate_key_type:token(ForeignCurve),
-        ForeignIKeys = identity(Root, "init_foreign_" ++ ForeignTag, IName, ForeignCurve),
+        ForeignKeyType = foreign_key_type(KeyType),
+        ForeignCombo = hd(key_type_combos(ForeignKeyType)),
+        ForeignSuite = suite_for(ForeignKeyType, ForeignCombo),
+        ForeignTag = noisegate_key_type:token(ForeignKeyType),
+        ForeignIKeys = identity(Root, "init_foreign_" ++ ForeignTag, IName, ForeignKeyType),
         ForeignIAuth = filename:join([Root, "init_foreign_" ++ ForeignTag, "authorized.d"]),
-        %% The initiator needs a foreign-curve public key for the responder name
+        %% The initiator needs a foreign-key-type public key for the responder name
         %% to look up before it can send the offer.
         ForeignRKeys = identity(Root, "resp_foreign_" ++ ForeignTag,
-                                RName, ForeignCurve),
+                                RName, ForeignKeyType),
         {ok, _} = noisegate_keys:add_peer(RName,
                                            noisegate_keys:public(ForeignRKeys),
                                            #{authorized_dirs => [ForeignIAuth],
-                                             node_name => RName, curve => ForeignCurve}),
-        run_refuse_row(Curve, ForeignCurve, ForeignSuite, RName, IName,
+                                             node_name => RName, key_type => ForeignKeyType}),
+        run_refuse_row(KeyType, ForeignKeyType, ForeignSuite, RName, IName,
                        RKeys, ForeignIKeys, RAuth, ForeignIAuth)
     after
         file:del_dir_r(filename:join(Root, "resp_" ++ Tag)),
         file:del_dir_r(filename:join(Root, "init_" ++ Tag)),
         file:del_dir_r(filename:join(Root, "resp_foreign_" ++
-                                     noisegate_key_type:token(foreign_curve(Curve)))),
-        file:del_dir_r(filename:join(Root, "init_foreign_" ++ noisegate_key_type:token(foreign_curve(Curve))))
+                                     noisegate_key_type:token(foreign_key_type(KeyType)))),
+        file:del_dir_r(filename:join(Root, "init_foreign_" ++ noisegate_key_type:token(foreign_key_type(KeyType))))
     end,
     ok.
 
-suite_for(Curve, Combo) ->
-    noisegate_protocol:combo_suite(Combo, Curve).
+suite_for(KeyType, Combo) ->
+    noisegate_protocol:combo_suite(Combo, KeyType).
 
-run_accept_row(Curve, Suite, Accepted, RName, IName, RKeys, IKeys, RAuth, IAuth) ->
+run_accept_row(KeyType, Suite, Accepted, RName, IName, RKeys, IKeys, RAuth, IAuth) ->
     noisegate_replay:create_table(),
     IOpts = #{own_name => IName, node_name => IName, authorized_dirs => [IAuth],
               suite => Suite, accept_suites => [noisegate_protocol:suite_combo(Suite)]},
     ROpts = #{node_name => RName, authorized_dirs => [RAuth],
-              accept_suites => accept_list(Curve),
+              accept_suites => accept_list(KeyType),
               limit_handle => noisegate_limit:new(64)},
     {Pid, Listen, Port} = start_responder(RName, RKeys, ROpts),
     {ok, Socket} = connect(Port),
@@ -164,12 +154,12 @@ run_accept_row(Curve, Suite, Accepted, RName, IName, RKeys, IKeys, RAuth, IAuth)
             ?assertMatch({error, {cipher_hash_not_accepted, Suite}}, RResult)
     end.
 
-run_refuse_row(Curve, ForeignCurve, Suite, RName, IName, RKeys, IKeys, RAuth, IAuth) ->
+run_refuse_row(KeyType, ForeignKeyType, Suite, RName, IName, RKeys, IKeys, RAuth, IAuth) ->
     noisegate_replay:create_table(),
     IOpts = #{own_name => IName, node_name => IName, authorized_dirs => [IAuth],
               suite => Suite, accept_suites => [noisegate_protocol:suite_combo(Suite)]},
     ROpts = #{node_name => RName, authorized_dirs => [RAuth],
-              accept_suites => accept_list(Curve),
+              accept_suites => accept_list(KeyType),
               limit_handle => noisegate_limit:new(64)},
     {Pid, Listen, Port} = start_responder(RName, RKeys, ROpts),
     {ok, Socket} = connect(Port),
@@ -177,26 +167,31 @@ run_refuse_row(Curve, ForeignCurve, Suite, RName, IName, RKeys, IKeys, RAuth, IA
     RResult = responder_result(Pid),
     gen_tcp:close(Listen),
     ?assertMatch({error, _}, Result),
-    ?assertMatch({error, {wrong_curve, Suite, ForeignCurve, Curve}}, RResult).
+    ?assertMatch({error, {wrong_key_type, Suite, ForeignKeyType, KeyType}}, RResult).
 
 refusal_precedes_key_work_test(Config) ->
     noisegate_replay:create_table(),
     Root = ?config(root, Config),
     RName = <<"resp_pre@host">>,
     IName = <<"init_pre@host">>,
-    %% Responder has dh448, initiator has dhp384 so it can send a P384 offer
-    RKeys = identity(Root, "resp_pre", RName, dh448),
-    IKeys = identity(Root, "init_pre", IName, dhp384),
+    KT448 = {hybrid, dh448, mlkem1024},
+    KTp384 = {hybrid, dhp384, mlkem1024},
+    %% Responder has 448+MLKEM1024, initiator has P384+MLKEM1024 so it can send
+    %% a P384 offer
+    RKeys = identity(Root, "resp_pre", RName, KT448),
+    IKeys = identity(Root, "init_pre", IName, KTp384),
     RAuth = filename:join([Root, "resp_pre", "authorized.d"]),
     IAuth = filename:join([Root, "init_pre", "authorized.d"]),
-    %% The initiator needs a dhp384 public key for the responder name to look up
-    {RPub384, _} = new_pair(dhp384),
-    {ok, _} = noisegate_keys:add_peer(RName, RPub384,
+    %% The initiator needs a P384+MLKEM1024 public key for the responder name
+    %% to look up
+    {RPub, _} = new_pair(KTp384),
+    {ok, _} = noisegate_keys:add_peer(RName, RPub,
                                        #{authorized_dirs => [IAuth],
-                                         node_name => RName, curve => dhp384}),
-    ok = add_peer(IName, noisegate_keys:public(IKeys), RAuth, dhp384),
-    %% Offer a P384 suite to a 448 node: must be refused before any DH work
-    Suite = aesgcm_sha512_p384,
+                                         node_name => RName, key_type => KTp384}),
+    ok = add_peer(IName, noisegate_keys:public(IKeys), RAuth, KTp384),
+    %% Offer a P384+MLKEM1024 suite to a 448+MLKEM1024 node: must be refused
+    %% before any DH/KEM work
+    Suite = aesgcm_sha512_p384_mlkem1024,
     IOpts = #{own_name => IName, node_name => IName, authorized_dirs => [IAuth],
               suite => Suite, accept_suites => [aesgcm_sha512]},
     ROpts = #{node_name => RName, authorized_dirs => [RAuth],
@@ -210,7 +205,7 @@ refusal_precedes_key_work_test(Config) ->
         RResult = responder_result(Pid),
         gen_tcp:close(Socket),
         ?assertMatch({error, _}, Result),
-        ?assertMatch({error, {wrong_curve, Suite, dhp384, dh448}}, RResult),
+        ?assertMatch({error, {wrong_key_type, Suite, KTp384, KT448}}, RResult),
         ?assertEqual(#{dh => 0, kem_encapsulate => 0, kem_decapsulate => 0},
                      collect_crypto_calls(Pid))
     after
@@ -221,12 +216,12 @@ refusal_precedes_key_work_test(Config) ->
     RAuthOk = filename:join([Root, "resp_pre_ok", "authorized.d"]),
     IAuthOk = filename:join([Root, "init_pre_ok", "authorized.d"]),
     INameOk = <<"init_pre_ok@host">>,
-    IKeysOk = identity(Root, "init_pre_ok", INameOk, dh448),
-    ok = add_peer(INameOk, noisegate_keys:public(IKeysOk), RAuthOk, dh448),
-    ok = add_peer(RName, noisegate_keys:public(RKeys), IAuthOk, dh448),
+    IKeysOk = identity(Root, "init_pre_ok", INameOk, KT448),
+    ok = add_peer(INameOk, noisegate_keys:public(IKeysOk), RAuthOk, KT448),
+    ok = add_peer(RName, noisegate_keys:public(RKeys), IAuthOk, KT448),
     ROptsOk = ROpts#{authorized_dirs => [RAuthOk]},
     IOptsOk = #{own_name => INameOk, node_name => INameOk,
-                authorized_dirs => [IAuthOk], suite => aesgcm_sha512_448,
+                authorized_dirs => [IAuthOk], suite => aesgcm_sha512_448_mlkem1024,
                 accept_suites => [aesgcm_sha512]},
     {PidOk, ListenOk, PortOk} = start_responder(RName, RKeys, ROptsOk),
     trace_crypto_calls(PidOk),
@@ -245,20 +240,22 @@ refusal_precedes_key_work_test(Config) ->
 
 refusal_is_bounded_test(Config) ->
     Root = ?config(root, Config),
-    bounded_wrong_curve_refusal(Root),
+    bounded_wrong_key_type_refusal(Root),
     bounded_cipher_hash_refusal(Root).
 
-bounded_wrong_curve_refusal(Root) ->
-    RName = <<"resp_bounded_curve@host">>,
-    IName = <<"init_bounded_curve@host">>,
-    RKeys = identity(Root, "resp_bounded_curve", RName, dh448),
-    IKeys = identity(Root, "init_bounded_curve", IName, dhp384),
-    ForeignRKeys = identity(Root, "resp_bounded_curve_foreign",
-                             RName, dhp384),
-    RAuth = filename:join([Root, "resp_bounded_curve", "authorized.d"]),
-    IAuth = filename:join([Root, "init_bounded_curve", "authorized.d"]),
-    ok = add_peer(RName, noisegate_keys:public(ForeignRKeys), IAuth, dhp384),
-    Suite = aesgcm_sha512_p384,
+bounded_wrong_key_type_refusal(Root) ->
+    KT448 = {hybrid, dh448, mlkem1024},
+    KTp384 = {hybrid, dhp384, mlkem1024},
+    RName = <<"resp_bounded_keytype@host">>,
+    IName = <<"init_bounded_keytype@host">>,
+    RKeys = identity(Root, "resp_bounded_keytype", RName, KT448),
+    IKeys = identity(Root, "init_bounded_keytype", IName, KTp384),
+    ForeignRKeys = identity(Root, "resp_bounded_keytype_foreign",
+                             RName, KTp384),
+    RAuth = filename:join([Root, "resp_bounded_keytype", "authorized.d"]),
+    IAuth = filename:join([Root, "init_bounded_keytype", "authorized.d"]),
+    ok = add_peer(RName, noisegate_keys:public(ForeignRKeys), IAuth, KTp384),
+    Suite = aesgcm_sha512_p384_mlkem1024,
     IOpts = #{own_name => IName, node_name => IName,
               authorized_dirs => [IAuth], suite => Suite,
               accept_suites => [aesgcm_sha512]},
@@ -266,18 +263,19 @@ bounded_wrong_curve_refusal(Root) ->
               accept_suites => [aesgcm_sha512, chachapoly_blake2b],
               limit_handle => noisegate_limit:new(64)},
     assert_bounded_refusal(RName, RKeys, IKeys, IOpts, ROpts,
-                           {error, {wrong_curve, Suite, dhp384, dh448}}).
+                           {error, {wrong_key_type, Suite, KTp384, KT448}}).
 
 bounded_cipher_hash_refusal(Root) ->
+    KT448 = {hybrid, dh448, mlkem1024},
     RName = <<"resp_bounded_cipher@host">>,
     IName = <<"init_bounded_cipher@host">>,
-    RKeys = identity(Root, "resp_bounded_cipher", RName, dh448),
-    IKeys = identity(Root, "init_bounded_cipher", IName, dh448),
+    RKeys = identity(Root, "resp_bounded_cipher", RName, KT448),
+    IKeys = identity(Root, "init_bounded_cipher", IName, KT448),
     RAuth = filename:join([Root, "resp_bounded_cipher", "authorized.d"]),
     IAuth = filename:join([Root, "init_bounded_cipher", "authorized.d"]),
-    ok = add_peer(RName, noisegate_keys:public(RKeys), IAuth, dh448),
-    ok = add_peer(IName, noisegate_keys:public(IKeys), RAuth, dh448),
-    Suite = chachapoly_blake2b_448,
+    ok = add_peer(RName, noisegate_keys:public(RKeys), IAuth, KT448),
+    ok = add_peer(IName, noisegate_keys:public(IKeys), RAuth, KT448),
+    Suite = chachapoly_blake2b_448_mlkem1024,
     IOpts = #{own_name => IName, node_name => IName,
               authorized_dirs => [IAuth], suite => Suite,
               accept_suites => [chachapoly_blake2b]},
@@ -305,46 +303,52 @@ foreign_authorized_key_startup_test(Config) ->
     Root = ?config(root, Config),
     Dir = filename:join(Root, "foreign_auth"),
     ok = file:make_dir(Dir),
-    {KP384, _} = new_pair(dhp384),
-    {ok, _} = noisegate_keys:add_peer(<<"a@h">>, KP384,
+    KTp384 = {hybrid, dhp384, mlkem1024},
+    KT448 = {hybrid, dh448, mlkem1024},
+    {KP, _} = new_pair(KTp384),
+    {ok, _} = noisegate_keys:add_peer(<<"a@h">>, KP,
                                       #{authorized_dirs => [Dir],
-                                        node_name => <<"a@h">>, curve => dhp384}),
-    %% A dh448 node with a dhp384 authorized key is a startup error
-    ?assertMatch({error, {foreign_authorized_key, _, dhp384, dh448}},
-                 noisegate_keys:check_authorized_curves(dh448,
+                                        node_name => <<"a@h">>, key_type => KTp384}),
+    %% A 448+MLKEM1024 node with a P384+MLKEM1024 authorized key is a startup error
+    ?assertMatch({error, {foreign_authorized_key, _, KTp384, KT448}},
+                 noisegate_keys:check_authorized_key_types(KT448,
                                                         #{authorized_dirs => [Dir],
                                                           node_name => <<"me@host">>})),
     file:del_dir_r(Dir).
 
-suite_curve_mismatch_startup_test(Config) ->
+suite_key_type_mismatch_startup_test(Config) ->
     Root = ?config(root, Config),
     Dir = filename:join(Root, "mismatch"),
+    KT448 = {hybrid, dh448, mlkem1024},
+    KTp384 = {hybrid, dhp384, mlkem1024},
     {ok, _Keys} = noisegate_keys:load_or_generate(<<"a@h">>,
-                                                  #{dir => Dir, curve => dh448,
+                                                  #{dir => Dir, key_type => KT448,
                                                     node_name => <<"a@h">>}),
-    %% A dh448 key with a P384 suite is a startup error
-    ?assertMatch({error, {curve_mismatch, _, dh448, dhp384}},
+    %% A 448+MLKEM1024 key with a P384+MLKEM1024 suite is a startup error
+    ?assertMatch({error, {key_type_mismatch, _, KT448, KTp384}},
                  noisegate_keys:load_or_generate(<<"a@h">>,
-                                                 #{dir => Dir, suite => aesgcm_sha512_p384,
+                                                 #{dir => Dir, suite => aesgcm_sha512_p384_mlkem1024,
                                                    node_name => <<"a@h">>})),
     file:del_dir_r(Dir).
 
 refusal_output_has_no_secrets_test(Config) ->
     Root = ?config(root, Config),
-    refusal_output_no_secrets_wrong_curve(Root),
+    refusal_output_no_secrets_wrong_key_type(Root),
     refusal_output_no_secrets_cipher_hash(Root).
 
-refusal_output_no_secrets_wrong_curve(Root) ->
-    RName = <<"resp_secret_curve@host">>,
-    IName = <<"init_secret_curve@host">>,
-    RKeys = identity(Root, "resp_secret_curve", RName, dh448),
-    IKeys = identity(Root, "init_secret_curve", IName, dhp384),
-    ForeignRKeys = identity(Root, "resp_secret_curve_foreign",
-                             RName, dhp384),
-    RAuth = filename:join([Root, "resp_secret_curve", "authorized.d"]),
-    IAuth = filename:join([Root, "init_secret_curve", "authorized.d"]),
-    ok = add_peer(RName, noisegate_keys:public(ForeignRKeys), IAuth, dhp384),
-    Suite = aesgcm_sha512_p384,
+refusal_output_no_secrets_wrong_key_type(Root) ->
+    KT448 = {hybrid, dh448, mlkem1024},
+    KTp384 = {hybrid, dhp384, mlkem1024},
+    RName = <<"resp_secret_keytype@host">>,
+    IName = <<"init_secret_keytype@host">>,
+    RKeys = identity(Root, "resp_secret_keytype", RName, KT448),
+    IKeys = identity(Root, "init_secret_keytype", IName, KTp384),
+    ForeignRKeys = identity(Root, "resp_secret_keytype_foreign",
+                             RName, KTp384),
+    RAuth = filename:join([Root, "resp_secret_keytype", "authorized.d"]),
+    IAuth = filename:join([Root, "init_secret_keytype", "authorized.d"]),
+    ok = add_peer(RName, noisegate_keys:public(ForeignRKeys), IAuth, KTp384),
+    Suite = aesgcm_sha512_p384_mlkem1024,
     IOpts = #{own_name => IName, node_name => IName,
               authorized_dirs => [IAuth], suite => Suite,
               accept_suites => [aesgcm_sha512]},
@@ -352,19 +356,20 @@ refusal_output_no_secrets_wrong_curve(Root) ->
               accept_suites => [aesgcm_sha512, chachapoly_blake2b],
               limit_handle => noisegate_limit:new(64)},
     assert_refusal_output_has_no_secrets(
-      Root, "secret_curve", RName, RKeys, IKeys, IOpts, ROpts,
-      {error, {wrong_curve, Suite, dhp384, dh448}}).
+      Root, "secret_keytype", RName, RKeys, IKeys, IOpts, ROpts,
+      {error, {wrong_key_type, Suite, KTp384, KT448}}).
 
 refusal_output_no_secrets_cipher_hash(Root) ->
+    KT448 = {hybrid, dh448, mlkem1024},
     RName = <<"resp_secret_cipher@host">>,
     IName = <<"init_secret_cipher@host">>,
-    RKeys = identity(Root, "resp_secret_cipher", RName, dh448),
-    IKeys = identity(Root, "init_secret_cipher", IName, dh448),
+    RKeys = identity(Root, "resp_secret_cipher", RName, KT448),
+    IKeys = identity(Root, "init_secret_cipher", IName, KT448),
     RAuth = filename:join([Root, "resp_secret_cipher", "authorized.d"]),
     IAuth = filename:join([Root, "init_secret_cipher", "authorized.d"]),
-    ok = add_peer(RName, noisegate_keys:public(RKeys), IAuth, dh448),
-    ok = add_peer(IName, noisegate_keys:public(IKeys), RAuth, dh448),
-    Suite = chachapoly_blake2b_448,
+    ok = add_peer(RName, noisegate_keys:public(RKeys), IAuth, KT448),
+    ok = add_peer(IName, noisegate_keys:public(IKeys), RAuth, KT448),
+    Suite = chachapoly_blake2b_448_mlkem1024,
     IOpts = #{own_name => IName, node_name => IName,
               authorized_dirs => [IAuth], suite => Suite,
               accept_suites => [chachapoly_blake2b]},
@@ -413,26 +418,20 @@ assert_refusal_output_has_no_secrets(Root, Label, RName, RKeys, IKeys,
 %%% Helpers
 %%%
 
-identity(Root, Label, Name, Curve) ->
+identity(Root, Label, Name, KeyType) ->
     Dir = filename:join(Root, Label),
-    {ok, Keys} = noisegate_keys:load_or_generate(Name, #{dir => Dir, curve => Curve}),
+    {ok, Keys} = noisegate_keys:load_or_generate(Name, #{dir => Dir, key_type => KeyType}),
     Keys.
 
-add_peer(Name, Public, AuthDir, Curve) ->
+add_peer(Name, Public, AuthDir, KeyType) ->
     {ok, _Path} = noisegate_keys:add_peer(Name, Public,
                                         #{authorized_dirs => [AuthDir],
-                                          node_name => Name, curve => Curve}),
+                                          node_name => Name, key_type => KeyType}),
     ok.
 
-new_pair(dh448) -> crypto:generate_key(ecdh, x448);
-new_pair(dhp384) -> crypto:generate_key(ecdh, secp384r1).
-
-mlkem_supported() ->
-    try crypto:supports(kems) of
-        Kems -> lists:member(mlkem1024, Kems)
-    catch
-        error:function_clause -> false
-    end.
+new_pair(KeyType) ->
+    KP = herrie_keypair:new(KeyType),
+    {herrie_keypair:pubkey(KP), herrie_keypair:seckey(KP)}.
 
 trace_crypto_calls(Pid) ->
     lists:foreach(
@@ -448,7 +447,7 @@ untrace_crypto_calls(Pid) ->
     try
         _ = erlang:trace(Pid, false, [call])
     catch
-        %% The process could already have been terminiated.
+        %% The process could already have been terminated.
         error:badarg -> ok
     end,
     lists:foreach(

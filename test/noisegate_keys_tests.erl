@@ -245,7 +245,7 @@ identity_test_() ->
           Path = filename:join(maps:get(dir, O), "id_noise"),
           ?assertEqual({error, {key_type_mismatch, Path, {hybrid, dh25519, mlkem768}, {hybrid, dhp384, mlkem1024}}},
                        noisegate_keys:load_or_generate(<<"a@h">>,
-                                                       (maps:without([key_type], O))#{suite => aesgcm_sha512_p384}))
+                                                       (maps:without([key_type], O))#{suite => aesgcm_sha512_p384_mlkem1024}))
       end) end},
      {"identity keys for every classic key_type round-trip through their line",
       {timeout, 60, fun() -> with_dir(fun(B) ->
@@ -421,7 +421,7 @@ check_peer_test_() ->
           ?assertEqual(denied, noisegate_keys:check_peer(<<"a@h">>, K448, OP384)),
           %% The suite decides the key type here; the pinned `key_type' opt of O
           %% must not override it.
-          OP384b = (maps:without([key_type], O))#{suite => aesgcm_sha512_p384},
+          OP384b = (maps:without([key_type], O))#{suite => aesgcm_sha512_p384_mlkem1024},
           ?assertEqual(allowed, noisegate_keys:check_peer(<<"a@h">>, KP384, OP384b)),
           ?assertEqual(denied, noisegate_keys:check_peer(<<"a@h">>, K448, OP384b))
       end) end},
@@ -587,7 +587,7 @@ add_remove_test_() ->
           ?assertEqual(unknown_name, noisegate_keys:check_peer(<<"a@h">>, Pub, O#{key_type => {hybrid, dh25519, mlkem768}})),
           O448 = maps:remove(key_type, O),
           ?assertEqual(unknown_name,
-                       noisegate_keys:check_peer(<<"a@h">>, Pub, O448#{suite => chachapoly_blake2b_448}))
+                       noisegate_keys:check_peer(<<"a@h">>, Pub, O448#{suite => chachapoly_blake2b_448_mlkem1024}))
       end) end},
      {"keys that do not fit the key_type are rejected",
       fun() -> with_dir(fun(B) ->
@@ -819,7 +819,7 @@ static_authorized_keys_test_() ->
                 node_name => <<"me@h">>},
           ?assertEqual(allowed, noisegate_keys:check_peer(<<"a@h">>, KP384, O#{key_type => {hybrid, dhp384, mlkem1024}})),
           ?assertEqual(unknown_name, noisegate_keys:check_peer(<<"a@h">>, KP384, O)),
-          ?assertEqual(allowed, noisegate_keys:check_peer(<<"a@h">>, KP384, O#{suite => aesgcm_sha512_p384}))
+          ?assertEqual(allowed, noisegate_keys:check_peer(<<"a@h">>, KP384, O#{suite => aesgcm_sha512_p384_mlkem1024}))
       end},
      {"hybrid tuple curves are supported by peer lookup",
       fun() ->

@@ -1,11 +1,11 @@
-%% Loopback integration tests for the raw-socket Noise IK/hybridIK handshake.
+%% Loopback integration tests for the raw-socket Noise hybridIK handshake.
 -module(noisegate_hs_SUITE).
 
 -include_lib("common_test/include/ct.hrl").
 -include_lib("eunit/include/eunit.hrl").
 
 -export([all/0, init_per_suite/1, end_per_suite/1]).
--export([success_ik_448/1, success_ik_p384/1,
+-export([success_hybrid_25519/1, success_hybrid_448/1,
          initiator_rejects_untrusted_responder/1,
          responder_rejects_unknown_initiator/1,
          responder_rejects_denied_initiator/1,
@@ -14,7 +14,7 @@
          logs_do_not_contain_secret_key/1]).
 
 all() ->
-    [success_ik_448, success_ik_p384,
+    [success_hybrid_25519, success_hybrid_448,
      initiator_rejects_untrusted_responder,
      responder_rejects_unknown_initiator, responder_rejects_denied_initiator,
      wrong_responder_key,
@@ -27,8 +27,9 @@ init_per_suite(Config) ->
     ok = file:make_dir(Root),
     IName = <<"init@host">>,
     RName = <<"resp@host">>,
-    {IKeys, IAuth} = identity(Root, "initiator", IName, dh448),
-    {RKeys, RAuth} = identity(Root, "responder", RName, dh448),
+    KT = {hybrid, dh25519, mlkem768},
+    {IKeys, IAuth} = identity(Root, "initiator", IName, KT),
+    {RKeys, RAuth} = identity(Root, "responder", RName, KT),
     [{root, Root}, {i_name, IName}, {r_name, RName},
      {i_keys, IKeys}, {r_keys, RKeys}, {i_auth, IAuth}, {r_auth, RAuth}
      | Config].
@@ -40,24 +41,24 @@ end_per_suite(Config) ->
 %%% Success tests
 %%%
 
-success_ik_448(Config) ->
-    success(dh448, aesgcm_sha512_448, Config).
+success_hybrid_25519(Config) ->
+    success({hybrid, dh25519, mlkem768}, aesgcm_sha256_25519_mlkem768, Config).
 
-success_ik_p384(Config) ->
-    success(dhp384, aesgcm_sha512_p384, Config).
+success_hybrid_448(Config) ->
+    success({hybrid, dh448, mlkem1024}, aesgcm_sha512_448_mlkem1024, Config).
 
-success(Curve, Suite, Config) ->
+success(KeyType, Suite, Config) ->
     reset_authorizations(Config),
     Root = ?config(root, Config),
-    Tag = noisegate_key_type:token(Curve) ++ "_" ++ atom_to_list(Suite),
+    Tag = noisegate_key_type:token(KeyType) ++ "_" ++ atom_to_list(Suite),
     IName = <<"init_success@host">>,
     RName = <<"resp_success@host">>,
-    IKeys = identity_keys(Root, "init_" ++ Tag, IName, Curve),
-    RKeys = identity_keys(Root, "resp_" ++ Tag, RName, Curve),
+    IKeys = identity_keys(Root, "init_" ++ Tag, IName, KeyType),
+    RKeys = identity_keys(Root, "resp_" ++ Tag, RName, KeyType),
     IAuth = filename:join([Root, "init_" ++ Tag, "authorized.d"]),
     RAuth = filename:join([Root, "resp_" ++ Tag, "authorized.d"]),
-    ok = add_peer(RName, noisegate_keys:public(RKeys), IAuth, Curve),
-    ok = add_peer(IName, noisegate_keys:public(IKeys), RAuth, Curve),
+    ok = add_peer(RName, noisegate_keys:public(RKeys), IAuth, KeyType),
+    ok = add_peer(IName, noisegate_keys:public(IKeys), RAuth, KeyType),
     try
         noisegate_replay:create_table(),
         IOpts = initiator_opts(IName, IAuth, Suite),
@@ -72,8 +73,8 @@ success(Curve, Suite, Config) ->
         ?assertEqual(noisegate_keys:public(IKeys), maps:get(remote_key, RResult)),
         ?assertEqual(Suite, maps:get(suite, IResult)),
         ?assertEqual(Suite, maps:get(suite, RResult)),
-        ?assertEqual(Curve, maps:get(curve, IResult)),
-        ?assertEqual(Curve, maps:get(curve, RResult)),
+        ?assertEqual(KeyType, maps:get(key_type, IResult)),
+        ?assertEqual(KeyType, maps:get(key_type, RResult)),
         %% Transport: one packet each direction
         Payload = crypto:strong_rand_bytes(4096),
         ?assertEqual([Payload],
@@ -101,8 +102,9 @@ initiator_rejects_untrusted_responder(Config) ->
     IName = ?config(i_name, Config),
     RKeys = ?config(r_keys, Config),
     IKeys = ?config(i_keys, Config),
-    IOpts = initiator_opts(IName, ?config(i_auth, Config), aesgcm_sha512_448),
-    ROpts = responder_opts(RName, ?config(r_auth, Config), aesgcm_sha512_448),
+    Suite = aesgcm_sha256_25519_mlkem768,
+    IOpts = initiator_opts(IName, ?config(i_auth, Config), Suite),
+    ROpts = responder_opts(RName, ?config(r_auth, Config), Suite),
     {Pid, Listen, Port} = start_responder(RName, RKeys, ROpts),
     {ok, Socket} = connect(Port),
     ?assertEqual({error, unknown_peer}, noisegate_hs:initiate(Socket, RName, IKeys, IOpts)),
@@ -117,9 +119,11 @@ responder_rejects_unknown_initiator(Config) ->
     IName = ?config(i_name, Config),
     RKeys = ?config(r_keys, Config),
     IKeys = ?config(i_keys, Config),
-    ok = add_peer(RName, noisegate_keys:public(RKeys), ?config(i_auth, Config), dh448),
-    IOpts = initiator_opts(IName, ?config(i_auth, Config), aesgcm_sha512_448),
-    ROpts = responder_opts(RName, ?config(r_auth, Config), aesgcm_sha512_448),
+    KT = {hybrid, dh25519, mlkem768},
+    Suite = aesgcm_sha256_25519_mlkem768,
+    ok = add_peer(RName, noisegate_keys:public(RKeys), ?config(i_auth, Config), KT),
+    IOpts = initiator_opts(IName, ?config(i_auth, Config), Suite),
+    ROpts = responder_opts(RName, ?config(r_auth, Config), Suite),
     {Pid, Listen, Port} = start_responder(RName, RKeys, ROpts),
     {ok, Socket} = connect(Port),
     ?assertMatch({error, _}, noisegate_hs:initiate(Socket, RName, IKeys, IOpts)),
@@ -134,14 +138,17 @@ responder_rejects_denied_initiator(Config) ->
     IName = ?config(i_name, Config),
     RKeys = ?config(r_keys, Config),
     IKeys = ?config(i_keys, Config),
+    KT = {hybrid, dh25519, mlkem768},
+    Suite = aesgcm_sha256_25519_mlkem768,
     %% Add a different key for the initiator name
-    {OtherPub, _} = crypto:generate_key(ecdh, x448),
+    {OtherKP} = {herrie_keypair:new(KT)},
+    OtherPub = herrie_keypair:pubkey(OtherKP),
     {ok, _} = noisegate_keys:add_peer(IName, OtherPub,
                                       #{authorized_dirs => [?config(r_auth, Config)],
-                                        node_name => IName, curve => dh448}),
-    ok = add_peer(RName, noisegate_keys:public(RKeys), ?config(i_auth, Config), dh448),
-    IOpts = initiator_opts(IName, ?config(i_auth, Config), aesgcm_sha512_448),
-    ROpts = responder_opts(RName, ?config(r_auth, Config), aesgcm_sha512_448),
+                                        node_name => IName, key_type => KT}),
+    ok = add_peer(RName, noisegate_keys:public(RKeys), ?config(i_auth, Config), KT),
+    IOpts = initiator_opts(IName, ?config(i_auth, Config), Suite),
+    ROpts = responder_opts(RName, ?config(r_auth, Config), Suite),
     {Pid, Listen, Port} = start_responder(RName, RKeys, ROpts),
     {ok, Socket} = connect(Port),
     ?assertMatch({error, _}, noisegate_hs:initiate(Socket, RName, IKeys, IOpts)),
@@ -155,18 +162,20 @@ wrong_responder_key(Config) ->
     Root = ?config(root, Config),
     RName = <<"resp_wrong@host">>,
     IName = <<"init_wrong@host">>,
-    RKeys = identity_keys(Root, "resp_wrong", RName, dh448),
-    IKeys = identity_keys(Root, "init_wrong", IName, dh448),
+    KT = {hybrid, dh25519, mlkem768},
+    Suite = aesgcm_sha256_25519_mlkem768,
+    RKeys = identity_keys(Root, "resp_wrong", RName, KT),
+    IKeys = identity_keys(Root, "init_wrong", IName, KT),
     %% Generate a DIFFERENT responder key
-    WrongRKeys = identity_keys(Root, "resp_wrong2", <<"wrong@host">>, dh448),
+    WrongRKeys = identity_keys(Root, "resp_wrong2", <<"wrong@host">>, KT),
     IAuth = filename:join([Root, "init_wrong", "authorized.d"]),
     RAuth = filename:join([Root, "resp_wrong", "authorized.d"]),
     %% Authorize the WRONG key for the responder name
-    ok = add_peer(RName, noisegate_keys:public(WrongRKeys), IAuth, dh448),
-    ok = add_peer(IName, noisegate_keys:public(IKeys), RAuth, dh448),
+    ok = add_peer(RName, noisegate_keys:public(WrongRKeys), IAuth, KT),
+    ok = add_peer(IName, noisegate_keys:public(IKeys), RAuth, KT),
     try
-        IOpts = initiator_opts(IName, IAuth, aesgcm_sha512_448),
-        ROpts = responder_opts(RName, RAuth, aesgcm_sha512_448),
+        IOpts = initiator_opts(IName, IAuth, Suite),
+        ROpts = responder_opts(RName, RAuth, Suite),
         {_Pid, Listen, Port} = start_responder(RName, RKeys, ROpts),
         {ok, Socket} = connect(Port),
         ?assertMatch({error, _}, noisegate_hs:initiate(Socket, RName, IKeys, IOpts)),
@@ -185,13 +194,14 @@ suite_mismatch(Config) ->
     RKeys = ?config(r_keys, Config),
     IName = ?config(i_name, Config),
     IKeys = ?config(i_keys, Config),
-    ok = add_peer(RName, noisegate_keys:public(RKeys), ?config(i_auth, Config), dh448),
-    IOpts = initiator_opts(IName, ?config(i_auth, Config), chachapoly_blake2b_448),
-    ROpts = responder_opts(RName, ?config(r_auth, Config), aesgcm_sha512_448),
+    KT = {hybrid, dh25519, mlkem768},
+    ok = add_peer(RName, noisegate_keys:public(RKeys), ?config(i_auth, Config), KT),
+    IOpts = initiator_opts(IName, ?config(i_auth, Config), chachapoly_blake2s_25519_mlkem768),
+    ROpts = responder_opts(RName, ?config(r_auth, Config), aesgcm_sha256_25519_mlkem768),
     {Pid, Listen, Port} = start_responder(RName, RKeys, ROpts),
     {ok, Socket} = connect(Port),
     ?assertEqual({error, closed}, noisegate_hs:initiate(Socket, RName, IKeys, IOpts)),
-    ?assertEqual({error, {cipher_hash_not_accepted, chachapoly_blake2b_448}},
+    ?assertEqual({error, {cipher_hash_not_accepted, chachapoly_blake2s_25519_mlkem768}},
                  responder_result(Pid)),
     gen_tcp:close(Listen),
     ok.
@@ -203,10 +213,12 @@ logs_do_not_contain_secret_key(Config) ->
     IName = ?config(i_name, Config),
     RKeys = ?config(r_keys, Config),
     IKeys = ?config(i_keys, Config),
-    ok = add_peer(RName, noisegate_keys:public(RKeys), ?config(i_auth, Config), dh448),
-    ok = add_peer(IName, noisegate_keys:public(IKeys), ?config(r_auth, Config), dh448),
-    IOpts = initiator_opts(IName, ?config(i_auth, Config), aesgcm_sha512_448),
-    ROpts = responder_opts(RName, ?config(r_auth, Config), aesgcm_sha512_448),
+    KT = {hybrid, dh25519, mlkem768},
+    Suite = aesgcm_sha256_25519_mlkem768,
+    ok = add_peer(RName, noisegate_keys:public(RKeys), ?config(i_auth, Config), KT),
+    ok = add_peer(IName, noisegate_keys:public(IKeys), ?config(r_auth, Config), KT),
+    IOpts = initiator_opts(IName, ?config(i_auth, Config), Suite),
+    ROpts = responder_opts(RName, ?config(r_auth, Config), Suite),
     LogFile = filename:join(?config(root, Config), "captured.log"),
     Handler = noisegate_hs_secret_check,
     ok = logger:add_handler(Handler, logger_std_h,
@@ -234,15 +246,15 @@ logs_do_not_contain_secret_key(Config) ->
 %%% Helpers
 %%%
 
-identity(Root, Label, Name, Curve) ->
+identity(Root, Label, Name, KeyType) ->
     Dir = filename:join(Root, Label),
     Auth = filename:join(Dir, "authorized.d"),
-    {ok, Keys} = noisegate_keys:load_or_generate(Name, #{dir => Dir, curve => Curve}),
+    {ok, Keys} = noisegate_keys:load_or_generate(Name, #{dir => Dir, key_type => KeyType}),
     {Keys, Auth}.
 
-identity_keys(Root, Label, Name, Curve) ->
+identity_keys(Root, Label, Name, KeyType) ->
     Dir = filename:join(Root, Label),
-    {ok, Keys} = noisegate_keys:load_or_generate(Name, #{dir => Dir, curve => Curve}),
+    {ok, Keys} = noisegate_keys:load_or_generate(Name, #{dir => Dir, key_type => KeyType}),
     Keys.
 
 reset_authorizations(Config) ->
@@ -252,10 +264,10 @@ reset_authorizations(Config) ->
      end || Dir <- [?config(i_auth, Config), ?config(r_auth, Config)]],
     ok.
 
-add_peer(Name, Public, AuthDir, Curve) ->
+add_peer(Name, Public, AuthDir, KeyType) ->
     {ok, _Path} = noisegate_keys:add_peer(Name, Public,
                                         #{authorized_dirs => [AuthDir],
-                                          node_name => Name, curve => Curve}),
+                                          node_name => Name, key_type => KeyType}),
     ok.
 
 initiator_opts(Name, AuthDir, Suite) ->
