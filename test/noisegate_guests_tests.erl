@@ -37,8 +37,8 @@ mode(Path) ->
 contains(Bin, Part) -> binary:match(Bin, unicode:characters_to_binary(Part)) =/= nomatch.
 
 new_pub() ->
-    {Pub, _} = crypto:generate_key(ecdh, x448),
-    Pub.
+    KP = herrie_keypair:new({hybrid, dh25519, mlkem768}),
+    herrie_keypair:pubkey(KP).
 
 b64(K) -> binary_to_list(base64:encode(K)).
 fp(K) -> binary_to_list(noisegate_keys:fingerprint(K)).
@@ -133,10 +133,10 @@ add_test_() ->
           {0, Out, <<>>} = add(["p1@h", b64(P1), "--key-type", "25519+MLKEM768", "--comment", "first one"], G),
           ?assert(contains(Out, "added")),
           ?assert(contains(Out, fp(P1))),
-          {0, Out2, _} = add(["--line", "noisegate-448 " ++ b64(P2) ++ " p2@h some comment"], G),
+          {0, Out2, _} = add(["--line", "noisegate-25519+MLKEM768 " ++ b64(P2) ++ " p2@h some comment"], G),
           ?assert(contains(Out2, fp(P2))),
           {0, Out4, _} = run(["add", "-" | G],
-                             #{stdin => <<"\n# fingerprint x\nnoisegate-448 ", (base64:encode(P3))/binary, " p3@h\n\n">>}),
+                             #{stdin => <<"\n# fingerprint x\nnoisegate-25519+MLKEM768 ", (base64:encode(P3))/binary, " p3@h\n\n">>}),
           ?assert(contains(Out4, fp(P3))),
           O = keys_opts(K, A),
           [?assertEqual(allowed, noisegate_keys:check_peer(N, P, O))
@@ -186,7 +186,7 @@ add_test_() ->
      {"stdin with two lines -> usage error, nothing written",
       fun() -> with_dir(fun(B) ->
           {_K, A, G} = node_dirs(B, "b"),
-          L = fun(N) -> ["noisegate-448 ", b64(new_pub()), " p", N, "@h\n"] end,
+          L = fun(N) -> ["noisegate-25519+MLKEM768 ", b64(new_pub()), " p", N, "@h\n"] end,
           Stdin = unicode:characters_to_binary([L("1"), L("2")]),
           ?assertMatch({2, <<>>, _}, run(["add", "-" | G], #{stdin => Stdin})),
           ?assertMatch({2, <<>>, _}, run(["add", "-" | G], #{stdin => <<"\n">>})),
@@ -196,7 +196,7 @@ add_test_() ->
       fun() -> with_dir(fun(B) ->
           {_K, _A, G} = node_dirs(B, "b"),
           Key = new_pub(),
-          Line = unicode:characters_to_binary(["noisegate-448 ", b64(Key), " a@h\n"]),
+          Line = unicode:characters_to_binary(["noisegate-25519+MLKEM768 ", b64(Key), " a@h\n"]),
           {0, _, _} = run(["add", "-" | G], #{stdin => fun() -> Line end})
       end) end}].
 
@@ -215,8 +215,10 @@ remove_test_() ->
      {"several entries need --fingerprint or --all",
       fun() -> with_dir(fun(B) ->
           {K, A, G} = node_dirs(B, "b"),
-          {K1, _} = crypto:generate_key(ecdh, x448),
-          {K2, _} = crypto:generate_key(ecdh, secp384r1),
+          KP1 = herrie_keypair:new({hybrid, dh25519, mlkem768}),
+          K1 = herrie_keypair:pubkey(KP1),
+          KP2 = herrie_keypair:new({hybrid, dhp384, mlkem1024}),
+          K2 = herrie_keypair:pubkey(KP2),
           {0, _, _} = add(["a@h", b64(K1), "--key-type", "25519+MLKEM768"], G),
           {0, _, _} = add(["a@h", b64(K2), "--key-type", "P384+MLKEM1024"], G),
           {2, <<>>, Err} = run(["remove", "a@h" | G]),
@@ -250,8 +252,10 @@ show_test_() ->
     [{"show NAME: one entry, rotated keys, unknown",
       fun() -> with_dir(fun(B) ->
           {_K, A, G} = node_dirs(B, "b"),
-          {K1, _} = crypto:generate_key(ecdh, x448),
-          {K2, _} = crypto:generate_key(ecdh, secp384r1),
+          KP1 = herrie_keypair:new({hybrid, dh25519, mlkem768}),
+          K1 = herrie_keypair:pubkey(KP1),
+          KP2 = herrie_keypair:new({hybrid, dhp384, mlkem1024}),
+          K2 = herrie_keypair:pubkey(KP2),
           {0, _, _} = add(["a@h", b64(K1), "--key-type", "25519+MLKEM768", "--comment", "hello world"], G),
           {0, Out, <<>>} = run(["show", "a@h" | G]),
           [?assert(contains(Out, S)) || S <- ["a@h", fp(K1), b64(K1), "hello world", A, ".pub"]],
@@ -291,7 +295,7 @@ list_test_() ->
           Dot = filename:join(A, ".hidden.pub"),
           ok = file:write_file(Dot, "x"),
           ok = file:make_symlink(filename:join(A, "a@h." ++ hex(K2) ++ ".pub"), filename:join(A, "link.pub")),
-          Big = filename:join(A, "448_big.pub"),
+          Big = filename:join(A, "25519+MLKEM768_big.pub"),
           ok = file:write_file(Big, binary:copy(<<"x">>, 9000)),
           ok = file:change_mode(Big, 8#644),
           Bad = filename:join(A, "bad.pub"),
@@ -377,7 +381,7 @@ usage_test_() ->
           Key = new_pub(),
           {0, InitOut, <<>>} = run(["init", "-q", "--node", "a@h" | G]),
           [Only] = binary:split(InitOut, <<"\n">>, [global, trim_all]),
-          ?assertMatch(<<"noisegate-448 ", _/binary>>, Only),
+          ?assertMatch(<<"noisegate-25519+MLKEM768 ", _/binary>>, Only),
           {0, AddOut, <<>>} = add(["b@h", b64(Key), "--key-type", "25519+MLKEM768", "-q"], G),
           ?assertEqual(list_to_binary(fp(Key) ++ "\n"), AddOut),
           {0, <<>>, <<>>} = run(["remove", "-q", "b@h" | G])
