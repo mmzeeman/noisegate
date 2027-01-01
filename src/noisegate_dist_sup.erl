@@ -36,11 +36,27 @@ start_link() ->
 init([]) ->
     _ = noisegate_dist_config:create_config_table(),
     _ = noisegate_replay:create_table(),
-    case noisegate_dist_config:load_settings() of
+    case check_mlkem() of
         ok ->
-            child_specs();
+            case noisegate_dist_config:load_settings() of
+                ok ->
+                    child_specs();
+                {error, Reason} ->
+                    exit({invalid_settings, Reason})
+            end;
         {error, Reason} ->
-            exit({invalid_settings, Reason})
+            exit({mlkem_unavailable, Reason})
+    end.
+
+%% ML-KEM requires OTP 28.1+ with OpenSSL 3.5+. Both mlkem768 and mlkem1024
+%% are needed for the hybrid key types.
+check_mlkem() ->
+    Supported = herrie_kem:supported(),
+    Missing = [Kem || Kem <- [mlkem768, mlkem1024],
+                      not lists:member(Kem, Supported)],
+    case Missing of
+        [] -> ok;
+        _ -> {error, {missing_kems, Missing, Supported}}
     end.
 
 child_specs() ->
