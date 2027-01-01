@@ -62,7 +62,7 @@ init_per_testcase_1(Case, Config) ->
                         max_pending -> [{"max_pending", "2"}];
                         rekey -> [{"rekey_after", "frames:50"}];
                         isolated_settings ->
-                            [{"suite", "aesgcm_sha256_25519_mlkem768"},
+                            [{"suite", "aesgcm_sha512_448_mlkem1024"},
                              {"accept_suites",
                               "chachapoly_blake2b,aesgcm_sha512"}];
                         _ -> []
@@ -408,8 +408,8 @@ isolated_settings(Config) ->
     ?assertMatch({ok, _}, peer:call(PeerA, noisegate_dist_config, key_info, [])),
     ?assertEqual({error, not_ready},
                  peer:call(PeerA, noisegate_dist_config, get, [settings])),
-    ?assertEqual(chachapoly_blake2s_25519_mlkem768, SuiteA),
-    ?assertEqual(aesgcm_sha256_25519_mlkem768, SuiteB),
+    ?assertEqual(chachapoly_blake2b_448_mlkem1024, SuiteA),
+    ?assertEqual(aesgcm_sha512_448_mlkem1024, SuiteB),
     ?assertNotEqual(DirA, DirB),
     ?assertEqual(pong, peer:call(PeerA, net_adm, ping, [NodeB], 30000)),
     ?assertEqual(pong, peer:call(PeerB, net_adm, ping, [NodeA], 30000)),
