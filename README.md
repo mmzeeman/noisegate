@@ -6,7 +6,7 @@
 
 [![CI](https://github.com/mmzeeman/noisegate/actions/workflows/ci.yml/badge.svg)](https://github.com/mmzeeman/noisegate/actions/workflows/ci.yml)
 
-Requires Erlang/OTP 27 or newer (tested on 27, 28 and 29).
+Requires Erlang/OTP 28.1+ with OpenSSL 3.5+ (for ML-KEM). Tested on OTP 28 and 29.
 
 Noisegate provides Erlang distribution over a Noise Protocol transport, built on
 [herrie](https://github.com/mmzeeman/herrie).
@@ -23,9 +23,9 @@ standard `inet_tcp` carrier with the [Noise protocol
 framework](https://noiseprotocol.org/), giving the node-to-node channels of
 an Erlang cluster end-to-end encryption and mutual authentication.
 
-Each node owns a long-term key pair, generated and managed by `noisegate_keys`.
-A connection between two nodes starts with a three-flight Noise `IK` or
-`hybridIK` handshake, which exchanges and authenticates both identities: a node
+Each node owns a long-term hybrid key pair (DH + ML-KEM), generated and managed by `noisegate_keys`.
+A connection between two nodes starts with a three-flight Noise `hybridIK` handshake,
+which exchanges and authenticates both identities: a node
 only accepts peers whose public keys appear in its authorized directory, and
 private keys never leave their node. The initiator knows the responder's public
 key before connecting (looked up from the authorized directory). Flight 1
@@ -48,6 +48,46 @@ Highlights:
 - A benchmark harness, `tools/noisegate_bench`, that measures noisegate against
   plain `inet_tcp` and `inet_tls` for latency, throughput, and concurrent mailbox traffic.
 
+## Why hybrid-only key types?
+
+Noisegate 2.0 uses only hybrid DH + ML-KEM key types. The classic
+curve-only key types (`448`, `P384`) and the classic Noise `IK` pattern have
+been removed. This is a deliberate decision driven by recent developments in
+post-quantum cryptography:
+
+- **ML-KEM is now standardized.** ML-KEM (FIPS 203) was finalized by NIST in
+  August 2024. OTP 28.1+ exposes it through `crypto` when linked against
+  OpenSSL 3.5+. Relying on curve-only DH means deploying a new cryptographic
+  system that is already known to be vulnerable to cryptographically
+  relevant quantum computers.
+- **Harvest-now, decrypt-later.** An adversary can record encrypted
+  distribution traffic today and decrypt it once a sufficiently large quantum
+  computer exists. Hybrid key types combine a classical DH operation with an
+  ML-KEM encapsulation, so the session key is secure as long as either the
+  classical DH or the post-quantum KEM holds. Removing curve-only types
+  ensures every connection gets post-quantum protection.
+- **Simpler security boundary.** Maintaining both classic and hybrid key types
+  doubles the protocol surface: two handshake patterns (`IK` and `hybridIK`),
+  two sets of suites, and migration concerns. A hybrid-only design has a
+  single pattern (`hybridIK`) and a single set of six suites, which reduces
+  the attack surface and the operational complexity.
+- **No backward compatibility needed.** Noisegate 2.0 is unreleased. There are
+  no existing deployments to migrate, so removing the classic key types does
+  not break anyone. The wire version stays 2 and the prologue labels
+  (`noisegate/2`) are unchanged, but the suite set is entirely new.
+
+The three supported hybrid key types are:
+
+| Key type | DH component | KEM component | Token |
+|---|---|---|---|
+| `{hybrid, dh25519, mlkem768}` (default) | X25519 | ML-KEM-768 | `25519+MLKEM768` |
+| `{hybrid, dh448, mlkem1024}` | X448 | ML-KEM-1024 | `448+MLKEM1024` |
+| `{hybrid, dhp384, mlkem1024}` | NIST P-384 | ML-KEM-1024 | `P384+MLKEM1024` |
+
+All require OTP 28.1+ with OpenSSL 3.5+ for ML-KEM. At startup, noisegate
+checks that both `mlkem768` and `mlkem1024` are available and fails with a
+readable error otherwise.
+
 ## Speed
 
 Encrypting Erlang distribution normally comes at a significant price. The built-in TLS 
@@ -55,14 +95,16 @@ distribution roughly doubles small-message latency and cuts bulk throughput by m
 than half. Noisegate stays well within these bounds and, for bulk traffic, improves
 on them. On a personal laptop, small request-reply round-trips complete in well under
 a tenth of a millisecond, indistinguishable from TLS, while megabyte-sized messages
-move at 1,825 MiB/s with the `aesgcm_blake2b` suite and 64 KiB chunks, nearly twice
-as fast as `inet_tls`. This is no surprise, since AES-GCM is usually accelerated by 
-the CPU itself, an advantage ChaCha20-Poly1305 does not have. Even so, the
-ChaCha20-Poly1305/BLAKE2b suite keeps pace with TLS at 913 MiB/s. Both are fast enough
-to saturate a typical network connection many times over, so in practice the network,
-not the encryption, is the bottleneck. These numbers came from a single personal laptop,
-measured over loopback, so they capture pure protocol and crypto overhead. The encryption
-is simply not something you will notice.
+move at over 1,800 MiB/s with the `aesgcm_sha256_25519_mlkem768` suite and 64 KiB chunks,
+nearly twice as fast as `inet_tls`. These numbers were measured with the hybrid
+suites on OTP 28.1+ with OpenSSL 3.5+; re-run `tools/noisegate_bench` for current
+figures on your own hardware. AES-GCM is usually accelerated by the CPU itself, an
+advantage ChaCha20-Poly1305 does not have. Even so, the ChaCha20-Poly1305/BLAKE2s
+suite keeps pace with TLS. Both are fast enough to saturate a typical network
+connection many times over, so in practice the network, not the encryption, is the
+bottleneck. These numbers came from a single personal laptop, measured over loopback,
+so they capture pure protocol and crypto overhead. The encryption is simply not
+something you will notice.
 
 ## Setup: four nodes on four machines (alice, bob, carol, dave)
 
@@ -105,15 +147,15 @@ covers that.
 
 This creates the key directory and the identity key (`id_noise`, mode 600;
 the directory mode 700) plus a copy of this node's own authorized line as
-`<Curve>_<Name>.pub` (mode 644), and prints the authorized line and the
+`<KeyType>_<Name>.pub` (mode 644), and prints the authorized line and the
 fingerprint:
 
-    noisegate-448 <base64 public key> alice@alice.example.com
+    noisegate-25519+MLKEM768 <base64 public key> alice@alice.example.com
     # fingerprint SHA256:...
 
-The identity key is a Curve448 key by default; `--curve CURVE` generates
-keys for other key types (`P384`, `448+MLKEM1024`, `P384+MLKEM1024`). Hybrid
-key types combine a DH key with an ML-KEM-1024 key and need OTP 28.1+ with
+The identity key is a `25519+MLKEM768` hybrid key by default; `--key-type TYPE`
+generates keys for other key types (`448+MLKEM1024`, `P384+MLKEM1024`). Hybrid
+key types combine a DH key with an ML-KEM key and need OTP 28.1+ with
 OpenSSL 3.5+. Without `--dir` the tool uses `$NOISEGATE_DIR`, then the user
 config directory. Repeat on bob, carol and dave with their own names and
 directories. Use `--no-generate` to create only the directories. To authorize
@@ -297,8 +339,8 @@ until `listen/2` supplies the node name before loading the identity key.
 Transport policy options include `chunk_size`, `padding`, `compression`,
 `rekey_after`, `max_packet`, `accept_compression`, and
 `max_bytes_without_rekey`. Carrier options are `handshake_timeout_ms` (5000),
-`suite` (`aesgcm_sha512_448`), `accept_suites` (cipher/hash combinations,
-default `aesgcm_sha512`), `max_pending` (64), `send_timeout_ms` (30000),
+`suite` (`aesgcm_sha256_25519_mlkem768`), `accept_suites` (cipher/hash combinations,
+default `aesgcm_sha256`), `max_pending` (64), `send_timeout_ms` (30000),
 `clock_skew_ms` (120000, accepted clock difference for flight 1 timestamps),
 and `replay_cache_max` (10000, maximum replay cache entries). Nodes need
 synchronised clocks (NTP) for the timestamp check to work correctly.
@@ -323,7 +365,7 @@ The file uses Erlang term syntax: one `{Key, Value}.` tuple per setting
 
     %% /etc/noisegate/noisegate.cfg
     {dir, "/var/lib/noisegate"}.
-    {suite, aesgcm_blake2b}.
+    {suite, aesgcm_sha256_25519_mlkem768}.
     {chunk_size, 16384}.
     {compression, {zlib, 256}}.
     {accept_compression, true}.
@@ -378,7 +420,7 @@ Inside a list, `{file, "PATH"}` items expand in place, so mounted key files
 can be combined with entries listed directly:
 
     {authorized_keys, [
-        {"448", "pWEtzDwNCbr6YlNjYNPIh931+jJTcN7GY5RZI0danWA=", "alice@alice.example.com"},
+        {"25519+MLKEM768", "pWEtzDwNCbr6YlNjYNPIh931+jJTcN7GY5RZI0danWA=", "alice@alice.example.com"},
         {file, "/run/secrets/noisegate_authorized_keys"}
     ]}.
 
@@ -387,23 +429,24 @@ can be combined with entries listed directly:
 The cluster's authorized keys can be listed directly in the configuration
 file, which avoids the `authorized.d` directory machinery entirely — useful
 when the peer set is fixed, as in Kubernetes or Docker deployments. Each
-entry is `{Curve, Base64Key, Name}` (a raw key is also accepted); the curve
-is the key's curve token (`"448"`, `"P384"`, `"448+MLKEM1024"` or
-`"P384+MLKEM1024"`) or a curve atom such as `dh448`. Text entries are entry lines
-`"noisegate-<curve> <base64key> <name> [comment]"`; every line carries its own
-curve:
+entry is `{KeyType, Base64Key, Name}` (a raw key is also accepted); the key
+type is the key's token (`"25519+MLKEM768"`, `"448+MLKEM1024"` or
+`"P384+MLKEM1024"`) or a key type tuple such as `{hybrid, dh25519, mlkem768}`.
+Text entries are entry lines
+`"noisegate-<keytype> <base64key> <name> [comment]"`; every line carries its own
+key type:
 
     {authorized_keys, [
-        {"448", "pWEtzDwNCbr6YlNjYNPIh931+jJTcN7GY5RZI0danWA=", "alice@alice.example.com"},
-        {"448", "gNpF3uHlBFLX8TKhZYmJBfMotlbNUfXTbcifHD7stVc=", "bob@bob.example.com"},
-        {"P384",  "SJ8sst+8jB7Ttw3qL1MT7woLCb17Xba6ZQ2s8Oh+2VU=", "carol@carol.example.com"}
+        {"25519+MLKEM768", "pWEtzDwNCbr6YlNjYNPIh931+jJTcN7GY5RZI0danWA=", "alice@alice.example.com"},
+        {"25519+MLKEM768", "gNpF3uHlBFLX8TKhZYmJBfMotlbNUfXTbcifHD7stVc=", "bob@bob.example.com"},
+        {"P384+MLKEM1024",  "SJ8sst+8jB7Ttw3qL1MT7woLCb17Xba6ZQ2s8Oh+2VU=", "carol@carol.example.com"}
     ]}.
 
 A text value holds one entry line per key:
 
     {authorized_keys,
-     "noisegate-448 pWEtzDwNCbr6YlNjYNPIh931+jJTcN7GY5RZI0danWA= alice@alice.example.com\n"
-     "noisegate-448 gNpF3uHlBFLX8TKhZYmJBfMotlbNUfXTbcifHD7stVc= bob@bob.example.com\n"}.
+     "noisegate-25519+MLKEM768 pWEtzDwNCbr6YlNjYNPIh931+jJTcN7GY5RZI0danWA= alice@alice.example.com\n"
+     "noisegate-25519+MLKEM768 gNpF3uHlBFLX8TKhZYmJBfMotlbNUfXTbcifHD7stVc= bob@bob.example.com\n"}.
 
 The entries are checked on every handshake, exactly like `authorized.d`
 files: a peer whose announced name and key do not match an entry is
@@ -423,8 +466,8 @@ with the ConfigMap containing everything except the private key:
 
     {dir, "/var/lib/noisegate"}.
     {authorized_keys, [
-        {"448", "pWEtzDwNCbr6YlNjYNPIh931+jJTcN7GY5RZI0danWA=", "alice@alice.default.svc.cluster.local"},
-        {"448", "gNpF3uHlBFLX8TKhZYmJBfMotlbNUfXTbcifHD7stVc=", "bob@bob.default.svc.cluster.local"}
+        {"25519+MLKEM768", "pWEtzDwNCbr6YlNjYNPIh931+jJTcN7GY5RZI0danWA=", "alice@alice.default.svc.cluster.local"},
+        {"25519+MLKEM768", "gNpF3uHlBFLX8TKhZYmJBfMotlbNUfXTbcifHD7stVc=", "bob@bob.default.svc.cluster.local"}
     ]}.
 
 The identity key file name can also be configured with `key_file`
@@ -450,7 +493,7 @@ Secrets at `/run/secrets/noisegate/`):
     {dir, "/var/lib/noisegate"}.
     {key_file, "id_noise"}.
 
-    {suite, aesgcm_blake2b}.
+    {suite, aesgcm_sha256_25519_mlkem768}.
     {chunk_size, 16384}.
     {compression, {zlib, 256}}.
     {accept_compression, true}.
@@ -476,7 +519,7 @@ both to the container through volume mounts:
       noisegate.cfg: |
         {dir, "/var/lib/noisegate"}.
         {key_file, "id_noise"}.
-        {suite, aesgcm_blake2b}.
+        {suite, aesgcm_sha256_25519_mlkem768}.
         {authorized_keys, {file, "/run/secrets/noisegate/authorized_keys"}}.
     ---
     apiVersion: v1
@@ -538,8 +581,8 @@ Usage: `noisegate_guests <command> [options]`. Global options:
     --dir DIR             node key directory (default: $NOISEGATE_DIR, then the user config dir/NodeName)
     --authorized-dir DIR  authorized directory, repeatable; `add` writes to the first one
     --node NAME           this node's name (needed for the default directories)
-    --curve CURVE         key type: 448, P384, 448+MLKEM1024 or P384+MLKEM1024
-                          (default: 448); hybrid types need OTP 28.1+ with
+    --key-type TYPE       key type: 25519+MLKEM768, 448+MLKEM1024 or P384+MLKEM1024
+                          (default: 25519+MLKEM768); needs OTP 28.1+ with
                           OpenSSL 3.5+ for ML-KEM
     -q, --quiet           only print errors and the primary result value
     -h, --help
@@ -555,24 +598,24 @@ unless `--no-generate`. Idempotent; never loosens existing permissions. Prints
 the authorized line and the fingerprint (with `-q` only the line):
 
     $ noisegate_guests init --node a@host
-    noisegate-448 AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc= a@host
+    noisegate-25519+MLKEM768 AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc= a@host
     # fingerprint SHA256:T9bHjMsbNZSPpp28o8nVzNhn4+E4W7yDoNB0aEs+c+E
 
 **add** authorizes a peer. The fingerprint is always printed (with `-q` only
 the fingerprint). With `--fingerprint FP` (with or without `SHA256:`) nothing is
 written unless it matches (exit 4). Forms: `add NAME KEY [--comment TEXT]`,
-`add --line "noisegate-CURVE KEY NAME [comment]"`, and `add -` (one line from stdin;
+`add --line "noisegate-KEYTYPE KEY NAME [comment]"`, and `add -` (one line from stdin;
 empty lines and lines starting with `#` are ignored, so the output of `init`
-and `show --self` can be piped in). The curve of the key comes from the curve
-field of the line (also accepted by `--line`), or from `--curve`, and defaults
-to `448`; when both are given they must agree. The curve decides the
-`<Curve>_` prefix of the written file. Idempotent:
+and `show --self` can be piped in). The key type of the key comes from the key
+type field of the line (also accepted by `--line`), or from `--key-type`, and
+defaults to `25519+MLKEM768`; when both are given they must agree. The key type
+decides the `<token>_` prefix of the written file. Idempotent:
 
     $ noisegate_guests add b@host AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc= --fingerprint SHA256:QKBOFWektI8E8mxkbWlXXhmDEim5fUXRFLQZ+iF7Kv8
     added
     name: b@host
     fingerprint: SHA256:QKBOFWektI8E8mxkbWlXXhmDEim5fUXRFLQZ+iF7Kv8
-    file: /home/me/.config/noisegate/a@host/authorized.d/448_b@host.pub
+    file: /home/me/.config/noisegate/a@host/authorized.d/25519+MLKEM768_b@host.pub
 
 **remove** `NAME [--fingerprint FP | --all]` revokes a peer. With several
 entries for the name (the same name can be authorized on several curves) and
@@ -581,7 +624,7 @@ unknown name or fingerprint gives exit 1. Revocation applies to NEW handshakes;
 established connections stay up until they are closed or the node restarts.
 
     $ noisegate_guests remove b@host
-    removed b@host  SHA256:QKBOFWektI8E8mxkbWlXXhmDEim5fUXRFLQZ+iF7Kv8  /home/me/.config/noisegate/a@host/authorized.d/448_b@host.pub
+    removed b@host  SHA256:QKBOFWektI8E8mxkbWlXXhmDEim5fUXRFLQZ+iF7Kv8  /home/me/.config/noisegate/a@host/authorized.d/25519+MLKEM768_b@host.pub
 
 **show** `NAME` prints name, fingerprint, key, comment, file and directory of
 each entry; `show --self --node NAME` prints this node's own line and
@@ -592,7 +635,7 @@ fingerprint and never creates a key (exit 1, run `init`, when there is none).
     fingerprint: SHA256:QKBOFWektI8E8mxkbWlXXhmDEim5fUXRFLQZ+iF7Kv8
     key: AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc=
     comment: 
-    file: /home/me/.config/noisegate/a@host/authorized.d/448_b@host.pub
+    file: /home/me/.config/noisegate/a@host/authorized.d/25519+MLKEM768_b@host.pub
     directory: /home/me/.config/noisegate/a@host/authorized.d
 
 **list** prints all entries sorted by name and fingerprint. Skipped files
@@ -601,7 +644,7 @@ are reported on stderr and do not change the exit code; a refused directory
 (e.g. writable by group/other) is exit 3.
 
     $ noisegate_guests list
-    b@host  SHA256:QKBOFWektI8E8mxkbWlXXhmDEim5fUXRFLQZ+iF7Kv8  /home/me/.config/noisegate/a@host/authorized.d/448_b@host.pub
+    b@host  SHA256:QKBOFWektI8E8mxkbWlXXhmDEim5fUXRFLQZ+iF7Kv8  /home/me/.config/noisegate/a@host/authorized.d/25519+MLKEM768_b@host.pub
 
 **check** `NAME FINGERPRINT` verifies out of band: `ok` and exit 0 on a match,
 exit 4 (printing the actual fingerprints) on a mismatch, exit 1 when the name
@@ -635,7 +678,7 @@ option selects deterministic, repeatable high-entropy bytes rather than
 generating new random data for each run. Each noisegate result includes the
 matching `inet_tcp` reference and percentage changes. The
 `inet_tcp` reference is measured once per workload and reused across noisegate
-configurations. The default matrix covers all four Noise suites, no
+configurations. The default matrix covers all six Noise hybridIK suites, no
 compression and two zlib thresholds, and three chunk sizes. Payloads are
 compressible by default; use `--payload random` to measure incompressible data
 instead.
@@ -657,7 +700,7 @@ load-dependent; compare runs on an otherwise idle host.
 
 ## Noise handshake protocol
 
-The handshake uses the Noise `IK` or `hybridIK` pattern. The
+The handshake uses the Noise `hybridIK` pattern (hybrid DH + ML-KEM). The
 `noisegate_protocol` module defines the framing around the raw Noise handshake
 messages. Integers in the wire format are unsigned and big-endian.
 
@@ -712,43 +755,41 @@ payload of message 1.
 
 | Suite ID | Pattern | Noise protocol name | Setting atom |
 |---:|---|---|---|
-| 1 | IK | `Noise_IK_448_AESGCM_SHA512` | `aesgcm_sha512_448` (default) |
-| 2 | IK | `Noise_IK_448_ChaChaPoly_BLAKE2b` | `chachapoly_blake2b_448` |
-| 3 | IK | `Noise_IK_P384_AESGCM_SHA512` | `aesgcm_sha512_p384` |
-| 4 | IK | `Noise_IK_P384_ChaChaPoly_BLAKE2b` | `chachapoly_blake2b_p384` |
-| 11 | hybridIK | `Noise_hybridIK_448+MLKEM1024_AESGCM_SHA512` | `aesgcm_sha512_448_mlkem1024` |
-| 12 | hybridIK | `Noise_hybridIK_448+MLKEM1024_ChaChaPoly_BLAKE2b` | `chachapoly_blake2b_448_mlkem1024` |
-| 13 | hybridIK | `Noise_hybridIK_P384+MLKEM1024_AESGCM_SHA512` | `aesgcm_sha512_p384_mlkem1024` |
-| 14 | hybridIK | `Noise_hybridIK_P384+MLKEM1024_ChaChaPoly_BLAKE2b` | `chachapoly_blake2b_p384_mlkem1024` |
+| 1 | hybridIK | `Noise_hybridIK_25519+MLKEM768_AESGCM_SHA256` | `aesgcm_sha256_25519_mlkem768` (default) |
+| 2 | hybridIK | `Noise_hybridIK_25519+MLKEM768_ChaChaPoly_BLAKE2s` | `chachapoly_blake2s_25519_mlkem768` |
+| 3 | hybridIK | `Noise_hybridIK_448+MLKEM1024_AESGCM_SHA512` | `aesgcm_sha512_448_mlkem1024` |
+| 4 | hybridIK | `Noise_hybridIK_448+MLKEM1024_ChaChaPoly_BLAKE2b` | `chachapoly_blake2b_448_mlkem1024` |
+| 5 | hybridIK | `Noise_hybridIK_P384+MLKEM1024_AESGCM_SHA512` | `aesgcm_sha512_p384_mlkem1024` |
+| 6 | hybridIK | `Noise_hybridIK_P384+MLKEM1024_ChaChaPoly_BLAKE2b` | `chachapoly_blake2b_p384_mlkem1024` |
 
-The curve `P384` is **not** a standard Noise DH function. It is specific to
+The P-384 DH function is **not** a standard Noise DH function. It is specific to
 [herrie](https://github.com/mmzeeman/herrie), which maps it onto `crypto`
 curve implementations (`herrie_crypto:ecdh_curve/1`); a deployment needs a
 herrie build with those curves available in the linked OpenSSL. Every peer
-must run herrie 1.1.0 or newer for them.
+must run herrie 1.2.3 or newer for the hybrid suites.
 
 ### Key files and authorized-key naming
 
 Identity key files and authorized entries use different line shapes, so the
 two can never be mistaken for each other:
 
-    noisegate-secret <Curve> <base64 secret bytes>    (identity key file)
-    noisegate-<Curve> <base64 key bytes> <Name> [comment]  (authorized line)
+    noisegate-secret <KeyType> <base64 secret bytes>    (identity key file)
+    noisegate-<KeyType> <base64 key bytes> <Name> [comment]  (authorized line)
 
-The curve is the curve token (`448`, `P384`, `448+MLKEM1024` or
-`P384+MLKEM1024`). An identity (private) key file holds the `dhlen`-byte secret key;
-the file lives in the key directory with mode 0600 and is named `id_noise` by
-default (configurable with `key_file` or `NOISEGATE_KEY_FILE`). The
-`noisegate-secret` marker makes a private key line dropped into an authorized
-directory a parse error instead of a valid entry, and an authorized line is
-refused as an identity key: the two formats can never be swapped silently.
-The file name carries no meaning: the loader takes the curve from the line
-and rejects a file whose curve names a different curve than the requested
-one. Keys are generated with `noisegate_guests init --curve CURVE`
-(default `448`).
+The key type is the key type token (`25519+MLKEM768`, `448+MLKEM1024` or
+`P384+MLKEM1024`). An identity (private) key file holds the `seckey_len`-byte
+secret key (DH secret plus KEM secret); the file lives in the key directory
+with mode 0600 and is named `id_noise` by default (configurable with `key_file`
+or `NOISEGATE_KEY_FILE`). The `noisegate-secret` marker makes a private key line
+dropped into an authorized directory a parse error instead of a valid entry,
+and an authorized line is refused as an identity key: the two formats can never
+be swapped silently. The file name carries no meaning: the loader takes the key
+type from the line and rejects a file whose key type names a different key type
+than the requested one. Keys are generated with `noisegate_guests init --key-type TYPE`
+(default `25519+MLKEM768`).
 
 Generating a key also writes the node's own authorized line next to the
-identity key as `<Curve>_<Name>.pub` (for example `448_a@h.pub`, mode
+identity key as `<KeyType>_<Name>.pub` (for example `25519+MLKEM768_a@h.pub`, mode
 0644). Copy that file into another node's authorized directory, or pass its
 one-line content as a variable. It is a convenience copy only:
 `noisegate_keys` never reads it back, the identity key file remains the
@@ -757,25 +798,25 @@ Replacement never writes through the path: an existing symlink is deleted
 (the link, not its target) and replaced with a fresh regular file, so key
 generation cannot modify anything outside the key directory.
 
-Authorized public key files are named `<Curve>_<Name>.pub`, for example
-`448_bob@host.pub` or `P384_carol@host.pub`. The prefix is the curve token
-followed by `_`; names may themselves contain `_` (for example
+Authorized public key files are named `<KeyType>_<Name>.pub`, for example
+`25519+MLKEM768_bob@host.pub` or `P384+MLKEM1024_carol@host.pub`. The prefix is the
+key type token followed by `_`; names may themselves contain `_` (for example
 `448+MLKEM1024_my_node_1.pub`). The file content is one authorized line
-`Name curve base64key [comment]`. On load, the prefix curve and the curve in
-the line must agree: a file whose prefix and line disagree is rejected with an
-error naming both curves, and files with a missing, unknown or malformed
-prefix are rejected as well. Nothing is picked silently. When checking whether
-a remote key is authorized for a session, only keys whose curve matches the
-session's curve are candidates; the prefix is used to skip files of other
-curves early, but the curve check still applies to every file that is
-loaded. At startup the node requires every authorized key to have
-its own curve: a valid key of another curve refuses the start with an error
-naming the file and both curves.
+`noisegate-<keytype> <base64key> <name> [comment]`. On load, the prefix key type
+and the key type in the line must agree: a file whose prefix and line disagree is
+rejected with an error naming both key types, and files with a missing, unknown
+or malformed prefix are rejected as well. Nothing is picked silently. When
+checking whether a remote key is authorized for a session, only keys whose key
+type matches the session's key type are candidates; the prefix is used to skip
+files of other key types early, but the key type check still applies to every
+file that is loaded. At startup the node requires every authorized key to have
+its own key type: a valid key of another key type refuses the start with an
+error naming the file and both key types.
 
-These formats replace the earlier scheme in which the curve was encoded in
+These formats replace the earlier scheme in which the key type was encoded in
 the key file name and authorized files were named
 `Name.<hash>.pub`. **Existing deployments must regenerate their identity
-keys (`noisegate_guests init --curve ...`) and re-populate their
+keys (`noisegate_guests init --key-type ...`) and re-populate their
 authorized-key directories**; old-format files are rejected with a
 "regenerate or rename" error.
 
@@ -784,46 +825,47 @@ authorized-key directories**; old-format files are rejected with a
 Noise has no in-band negotiation: the initiator picks the suite and the
 responder only accepts or refuses it. The rules:
 
-* **A node has exactly one curve: the curve in its own private key file.**
+* **A node has exactly one key type: the key type in its own private key file.**
   It cannot be set per connection. A configured `suite` whose
-  curve differs from the node curve is a startup error naming the key file
-  and both curves, and all nodes in a cluster must use the same curve.
-* **The initiator offers one suite**: its node curve plus the cipher/hash
+  key type differs from the node key type is a startup error naming the key file
+  and both key types, and all nodes in a cluster must use the same key type.
+* **The initiator offers one suite**: its node key type plus the cipher/hash
   combination of its configured `suite`.
 * **The accept list holds cipher/hash combinations, not full suites.**
-  `accept_suites` is a comma-separated list of `aesgcm_sha512`,
-  `chachapoly_blake2b`, `aesgcm_sha256` or `aesgcm_blake2b` (default
-  `aesgcm_sha512`); curve-suffixed suite names are not valid accept-list
-  entries. If the offered curve matches the node curve, the offer is
-  accepted only when its combination is on the accept list.
+  `accept_suites` is a comma-separated list of `aesgcm_sha256`,
+  `chachapoly_blake2s`, `aesgcm_sha512` or `chachapoly_blake2b` (default
+  `aesgcm_sha256`, the combination of the default suite); key-type-suffixed
+  suite names are not valid accept-list entries. If the offered key type matches
+  the node key type, the offer is accepted only when its combination is on the
+  accept list.
 * **Refusals happen before any key material work.** The decision is made
   from the suite ID in the hello header (readable before any DH operation
   and bound into the Noise prologue, so tampering with it breaks the
-  handshake). An offer of another curve is refused with `wrong_curve`
-  regardless of the accept list — `448+MLKEM1024` is never confused with `448`;
-  an offer of the node curve with a combination that is not on the accept
-  list is refused with `cipher_hash_not_accepted`. In both cases the
-  responder logs the refusal (naming the offered suite and, for
-  `wrong_curve`, both curves) and closes the connection without sending
+  handshake). An offer of another key type is refused with `wrong_key_type`
+  regardless of the accept list — `448+MLKEM1024` is never confused with
+  `25519+MLKEM768`; an offer of the node key type with a combination that is
+  not on the accept list is refused with `cipher_hash_not_accepted`. In both
+  cases the responder logs the refusal (naming the offered suite and, for
+  `wrong_key_type`, both key types) and closes the connection without sending
   handshake data. The initiator sees the plain connection failure; its
   error term does not depend on parsing a reply. A refused connection fails
   within the normal connect timeout and never crashes either node.
-* **Authorized keys must match the node curve.** A key in the
-  authorized-key directory whose curve differs from the node curve is a
-  startup error naming the file and both curves; it is never silently
+* **Authorized keys must match the node key type.** A key in the
+  authorized-key directory whose key type differs from the node key type is a
+  startup error naming the file and both key types; it is never silently
   skipped. No refusal or error output ever contains private key material.
 
 To migrate suites without interrupting connectivity:
 
 1. Add the new cipher/hash combination to `accept_suites` on every node.
-2. Switch each node's outgoing `suite` to the new suite (same curve).
+2. Switch each node's outgoing `suite` to the new suite (same key type).
 3. Remove the old combination from `accept_suites` after all nodes have
    switched.
 
-Switching to a different curve is a coordinated migration, not a rolling
-one: generate new keys with `noisegate_guests init --curve CURVE`, change
+Switching to a different key type is a coordinated migration, not a rolling
+one: generate new keys with `noisegate_guests init --key-type TYPE`, change
 `suite`, and re-populate every authorized directory, since peers of another
-curve can neither connect nor be authorized.
+key type can neither connect nor be authorized.
 
 ### Handshake API
 
@@ -831,15 +873,17 @@ curve can neither connect nor be authorized.
 `noisegate_hs:respond(Socket, OwnName, Keys, Opts)` perform the three-flight
 handshake on a connected `gen_tcp` socket. `Keys` is the map returned by
 `noisegate_keys:load_or_generate/2`. Initiator options require `own_name`;
-`suite` defaults to `aesgcm_sha512_448`, while responder `accept_suites` defaults
-to `[aesgcm_sha512]`. `handshake_timeout_ms` defaults to 5000, `max_pending`
+`suite` defaults to `aesgcm_sha256_25519_mlkem768`, while responder
+`accept_suites` defaults to the combination of the configured `suite`.
+`handshake_timeout_ms` defaults to 5000, `max_pending`
 defaults to 64, `clock_skew_ms` defaults to 120000, and `replay_cache_max`
 defaults to 10000. The initiator looks up the responder's public key via
 `noisegate_keys:lookup_peer/2` before sending anything. Other
 key-authorization options are passed to `noisegate_keys:check_peer/3`.
 
 Success returns `#{send := SendCipherState, recv := RecvCipherState,
-remote_name := RemoteName, remote_key := RemotePublicKey, suite := Suite}`.
+remote_name := RemoteName, remote_key := RemotePublicKey, suite := Suite,
+key_type := KeyType}`.
 The socket stays open in binary, passive, raw-packet mode, ready for transport
 framing. Pass `send` and `recv` to `noisegate_protocol:new_sender/2` and
 `new_receiver/2`; the handshake does not construct transport state. The
@@ -848,7 +892,7 @@ responder authorization of its identity. If the responder rejects message 3,
 the initiator sees the closed socket on its next read.
 
 A refused suite offer (see "Suite acceptance" above) makes `respond/4` return
-`{error, {wrong_curve, Suite, OfferedCurve, NodeCurve}}` or
+`{error, {wrong_key_type, Suite, OfferedKeyType, NodeKeyType}}` or
 `{error, {cipher_hash_not_accepted, Suite}}` after logging the refusal; the
 initiator observes `{error, closed}`. A hello header with an unknown suite ID
 or a wrong protocol version still gets the wire-level reject reply
