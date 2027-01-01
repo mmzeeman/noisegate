@@ -252,16 +252,12 @@ dirs_for(Opts) ->
 %% `file:make_link/2', and the loser of the race reads the winner's key.
 -spec load_or_generate(node_name(), opts()) -> {ok, key_info()} | {error, term()}.
 load_or_generate(NodeName, Opts) ->
-    case name_to_binary(NodeName) of
-        {ok, Bin} ->
-            case valid_node_name(Bin) of
-                true ->
-                    load_or_generate_1(Bin, Opts);
-                false ->
-                    {error, invalid_node_name}
-            end;
-        error ->
-            {error, invalid_node_name}
+    maybe
+        {ok, Bin} ?= name_to_binary(NodeName),
+        true ?= valid_node_name(Bin),
+        load_or_generate_1(Bin, Opts)
+    else
+        _ -> {error, invalid_node_name}
     end.
 
 load_or_generate_1(Name, Opts) ->
