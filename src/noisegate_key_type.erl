@@ -25,10 +25,8 @@
 %% generation, key loading and authorization all go through this module; the
 %% token strings are not duplicated anywhere else.
 %%
-%% The key types are classic DH (`dh448', `dhp384') and hybrid DH+KEM
-%% (`{hybrid, dh448, mlkem1024}', `{hybrid, dhp384, mlkem1024}'). The hybrid
-%% types need OTP 28.1+ with OpenSSL 3.5+ for ML-KEM; detect with
-%% `herrie_kem:supported()'.
+%% All key types are hybrid DH+KEM. They need OTP 28.1+ with OpenSSL 3.5+
+%% for ML-KEM; detect with `herrie_kem:supported()'.
 
 -export([
     all/0,
@@ -40,9 +38,7 @@
     dhpklen/1,
     pubkey_len/1,
     seckey_len/1,
-    crypto_curve/1,
     valid_pubkey/2,
-    is_hybrid/1,
 
     authorized_file_name/2,
     parse_authorized_file_name/1,
@@ -51,34 +47,36 @@
 
 -export_type([key_type/0]).
 
--type key_type() :: dh448 | dhp384 | {hybrid, dh448, mlkem1024} | {hybrid, dhp384, mlkem1024}.
+-type key_type() :: {hybrid, dh25519, mlkem768}
+                  | {hybrid, dh448, mlkem1024}
+                  | {hybrid, dhp384, mlkem1024}.
 
 -define(SEPARATOR, "_").
 
 %% The default key type for key generation; the type of the default suite
-%% (`aesgcm_sha512_448').
--define(DEFAULT_KEY_TYPE, dh448).
+%% (`aesgcm_sha256_25519_mlkem768').
+-define(DEFAULT_KEY_TYPE, {hybrid, dh25519, mlkem768}).
 
-%% The key type new keys get when no `key_type' or `suite' is configured.
+%% The default key type for key generation; the type of the default suite.
 -spec default() -> key_type().
 default() ->
     ?DEFAULT_KEY_TYPE.
 
 -spec all() -> [key_type()].
 all() ->
-    [dh448, dhp384, {hybrid, dh448, mlkem1024}, {hybrid, dhp384, mlkem1024}].
+    [{hybrid, dh25519, mlkem768},
+     {hybrid, dh448, mlkem1024},
+     {hybrid, dhp384, mlkem1024}].
 
 %% The token used in the Noise protocol name, in the key file header and as
 %% the prefix of authorized-key file names.
 -spec token(key_type()) -> string().
-token(dh448) -> "448";
-token(dhp384) -> "P384";
+token({hybrid, dh25519, mlkem768}) -> "25519+MLKEM768";
 token({hybrid, dh448, mlkem1024}) -> "448+MLKEM1024";
 token({hybrid, dhp384, mlkem1024}) -> "P384+MLKEM1024".
 
 -spec from_token(string()) -> {ok, key_type()} | error.
-from_token("448") -> {ok, dh448};
-from_token("P384") -> {ok, dhp384};
+from_token("25519+MLKEM768") -> {ok, {hybrid, dh25519, mlkem768}};
 from_token("448+MLKEM1024") -> {ok, {hybrid, dh448, mlkem1024}};
 from_token("P384+MLKEM1024") -> {ok, {hybrid, dhp384, mlkem1024}};
 from_token(_) -> error.
@@ -87,49 +85,34 @@ from_token(_) -> error.
 supported(KeyType) ->
     lists:member(KeyType, all()).
 
-%% Whether this key type uses a KEM component.
--spec is_hybrid(key_type()) -> boolean().
-is_hybrid({hybrid, _, _}) -> true;
-is_hybrid(_) -> false.
-
 %% Key sizes and curve parameters are delegated to `herrie_crypto', which maps
-%% every DH curve onto the OTP `crypto' implementation.
+%% every DH curve onto the OTP `crypto' implementation, and `herrie_kem' for
+%% the KEM component.
 
 -spec dhlen(key_type()) -> pos_integer().
-dhlen({hybrid, DH, _KEM}) -> herrie_crypto:dhlen(DH);
-dhlen(Curve) ->
-    herrie_crypto:dhlen(Curve).
+dhlen({hybrid, DH, _KEM}) ->
+    herrie_crypto:dhlen(DH).
 
 %% Length of the DH public key part on the wire and in key files.
 -spec dhpklen(key_type()) -> pos_integer().
-dhpklen({hybrid, DH, _KEM}) -> herrie_crypto:dhpklen(DH);
-dhpklen(Curve) ->
-    herrie_crypto:dhpklen(Curve).
+dhpklen({hybrid, DH, _KEM}) ->
+    herrie_crypto:dhpklen(DH).
 
-%% Total public key length: DH public key plus KEM public key for hybrid types.
+%% Total public key length: DH public key plus KEM public key.
 -spec pubkey_len(key_type()) -> pos_integer().
 pubkey_len({hybrid, DH, KEM}) ->
-    herrie_crypto:dhpklen(DH) + herrie_kem:public_key_len(KEM);
-pubkey_len(Curve) ->
-    dhpklen(Curve).
+    herrie_crypto:dhpklen(DH) + herrie_kem:public_key_len(KEM).
 
-%% Total secret key length: DH secret plus KEM secret for hybrid types.
+%% Total secret key length: DH secret plus KEM secret.
 -spec seckey_len(key_type()) -> pos_integer().
 seckey_len({hybrid, DH, KEM}) ->
-    herrie_crypto:dhlen(DH) + herrie_kem:secret_len(KEM);
-seckey_len(Curve) ->
-    dhlen(Curve).
+    herrie_crypto:dhlen(DH) + herrie_kem:secret_len(KEM).
 
--spec crypto_curve(key_type()) -> crypto:ec_named_curve().
-crypto_curve({hybrid, DH, _KEM}) ->
-    herrie_crypto:ecdh_curve(DH);
-crypto_curve(Curve) ->
-    herrie_crypto:ecdh_curve(Curve).
-
-%% Public keys of the P curve are uncompressed points: exactly `dhpklen'
-%% bytes, starting with `0x04'. Secret keys are `dhlen' bytes.
+%% Public keys are the DH public key followed by the KEM public key. The DH
+%% part of P-384 keys is an uncompressed point: exactly `dhpklen' bytes,
+%% starting with `0x04'. Secret keys are `dhlen' bytes of DH plus the KEM
+%% secret.
 -spec valid_pubkey(key_type(), binary()) -> boolean().
-
 valid_pubkey({hybrid, DH, KEM}, Pub) ->
     Dhlen = herrie_crypto:dhpklen(DH),
     Kemlen = herrie_kem:public_key_len(KEM),
@@ -139,13 +122,6 @@ valid_pubkey({hybrid, DH, KEM}, Pub) ->
         true ->
             <<DHPub:Dhlen/binary, _KEMPub:Kemlen/binary>> = Pub,
             valid_dh_pubkey(DH, DHPub)
-    end;
-valid_pubkey(Curve, Pub) when is_binary(Pub) ->
-    case byte_size(Pub) =:= dhpklen(Curve) of
-        false ->
-            false;
-        true ->
-            valid_dh_pubkey(Curve, Pub)
     end.
 
 valid_dh_pubkey(dhp384, Pub) ->
@@ -162,12 +138,12 @@ valid_dh_pubkey(_, _Pub) ->
 prefix_separator() ->
     ?SEPARATOR.
 
-%% `<token>_<Name>.pub', for example `P384_alice.pub' or
+%% `<token>_<Name>.pub', for example `25519+MLKEM768_alice.pub' or
 %% `448+MLKEM1024_my_node_1.pub'. The prefix comes from the key type, never
 %% from user input.
 -spec authorized_file_name(key_type(), binary() | string()) -> string().
-authorized_file_name(Curve, Name) ->
-    token(Curve) ++ ?SEPARATOR ++ to_list(Name) ++ ".pub".
+authorized_file_name(KeyType, Name) ->
+    token(KeyType) ++ ?SEPARATOR ++ to_list(Name) ++ ".pub".
 
 %% Parses an authorized-key file name (the base name, with or without the
 %% `.pub' extension). Returns the key type of the prefix and the key's own
@@ -181,8 +157,8 @@ parse_authorized_file_name(Name0) ->
     case string:split(Base, ?SEPARATOR, leading) of
         [Prefix, Rest] when Rest =/= "" ->
             case from_token(Prefix) of
-                {ok, Curve} ->
-                    {ok, Curve, unicode:characters_to_binary(Rest)};
+                {ok, KeyType} ->
+                    {ok, KeyType, unicode:characters_to_binary(Rest)};
                 error ->
                     {error, unknown_key_type}
             end;
