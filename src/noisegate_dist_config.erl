@@ -168,22 +168,22 @@ load_node_key(NodeName, KeyOptions0, State) ->
     KeyOptions = KeyOptions0#{suite => Suite},
     maybe
         {ok, KeyInfo} ?= noisegate_keys:load_or_generate(NodeName, KeyOptions),
-        NodeCurve = noisegate_keys:curve(KeyInfo),
-        ok ?= noisegate_keys:check_authorized_curves(NodeCurve, KeyOptions),
+        NodeKeyType = noisegate_keys:key_type(KeyInfo),
+        ok ?= noisegate_keys:check_authorized_key_types(NodeKeyType, KeyOptions),
         Fingerprint = noisegate_keys:fingerprint(KeyInfo),
         true = ets:insert(?TABLE, [{node_name, NodeName},
                                    {own_name, NodeName},
                                    {fingerprint, Fingerprint}]),
         {ok, AcceptSuites} = table_value(accept_suites),
-        logger:notice("noisegate_dist: suite=~p accept_suites=~p curve=~p fingerprint=~ts",
-                      [Suite, AcceptSuites, NodeCurve, Fingerprint]),
+        logger:notice("noisegate_dist: suite=~p accept_suites=~p key_type=~p fingerprint=~ts",
+                      [Suite, AcceptSuites, NodeKeyType, Fingerprint]),
         {ok, State#state{key_info = KeyInfo}}
     else
-        {error, {curve_mismatch, Path, KeyCurve, SuiteCurve}} = Error ->
+        {error, {key_type_mismatch, Path, KeyKeyType, SuiteKeyType}} = Error ->
             logger:error("noisegate_dist: the configured suite ~tp needs a ~ts key, "
                          "but ~ts is a ~ts key",
-                         [Suite, noisegate_key_type:token(SuiteCurve), Path,
-                          noisegate_key_type:token(KeyCurve)]),
+                         [Suite, noisegate_key_type:token(SuiteKeyType), Path,
+                          noisegate_key_type:token(KeyKeyType)]),
             Error;
         {error, _} = Error ->
             Error

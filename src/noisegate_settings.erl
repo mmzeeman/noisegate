@@ -74,9 +74,9 @@ carrier_values(File) ->
                10000, "a positive integer"}],
     maybe
         {ok, Parsed} ?= parse_positive_values(Values, #{}),
-        {ok, Suite} ?= parse_suite(file_value("suite", File, "aesgcm_sha512_448")),
-        {ok, AcceptSuites} ?= parse_suites(file_value("accept_suites", File,
-                                                      "aesgcm_sha512")),
+        {ok, Suite} ?= parse_suite(file_value("suite", File, "aesgcm_sha256_25519_mlkem768")),
+        {ok, AcceptSuites} ?= parse_accept_suites(file_value("accept_suites", File, undefined),
+                                                   Suite),
         KeyOptions = key_option_settings(File),
         HsOpts = Parsed#{suite => Suite,
                          accept_suites => AcceptSuites},
@@ -187,6 +187,11 @@ parse_suite(Value) ->
         error ->
             {error, {invalid_setting, suite, Value, allowed_suites()}}
     end.
+
+parse_accept_suites(undefined, Suite) ->
+    {ok, [noisegate_protocol:suite_combo(Suite)]};
+parse_accept_suites(Value, _Suite) ->
+    parse_suites(Value).
 
 parse_suites(Value) when is_list(Value), Value =/= [], is_atom(hd(Value)) ->
     case lists:all(fun(Combo) -> combo_atom(Combo) =/= error end, Value) of
