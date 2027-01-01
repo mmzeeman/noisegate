@@ -3,47 +3,40 @@
 -include_lib("eunit/include/eunit.hrl").
 
 suite_mapping_test_() ->
-    [?_assertEqual(8, length(noisegate_protocol:known_suites())),
-     ?_assertEqual([1, 2, 3, 4, 11, 12, 13, 14],
+    [?_assertEqual(6, length(noisegate_protocol:known_suites())),
+     ?_assertEqual([1, 2, 3, 4, 5, 6],
                    [noisegate_protocol:suite_id(Suite)
                     || Suite <- noisegate_protocol:known_suites()]),
-     ?_assertEqual([aesgcm_sha512_448, chachapoly_blake2b_448,
-                    aesgcm_sha512_p384, chachapoly_blake2b_p384,
+     ?_assertEqual([aesgcm_sha256_25519_mlkem768, chachapoly_blake2s_25519_mlkem768,
                     aesgcm_sha512_448_mlkem1024, chachapoly_blake2b_448_mlkem1024,
                     aesgcm_sha512_p384_mlkem1024, chachapoly_blake2b_p384_mlkem1024],
                    noisegate_protocol:known_suites())]
         ++ [?_assertEqual(Suite, noisegate_protocol:suite_atom(Id))
-            || {Id, Suite} <- [{1, aesgcm_sha512_448},
-                               {2, chachapoly_blake2b_448},
-                               {3, aesgcm_sha512_p384},
-                               {4, chachapoly_blake2b_p384},
-                               {11, aesgcm_sha512_448_mlkem1024},
-                               {12, chachapoly_blake2b_448_mlkem1024},
-                               {13, aesgcm_sha512_p384_mlkem1024},
-                               {14, chachapoly_blake2b_p384_mlkem1024}]].
+            || {Id, Suite} <- [{1, aesgcm_sha256_25519_mlkem768},
+                               {2, chachapoly_blake2s_25519_mlkem768},
+                               {3, aesgcm_sha512_448_mlkem1024},
+                               {4, chachapoly_blake2b_448_mlkem1024},
+                               {5, aesgcm_sha512_p384_mlkem1024},
+                               {6, chachapoly_blake2b_p384_mlkem1024}]].
 
-suite_curves_test_() ->
-    [{atom_to_list(Suite), ?_assertEqual(Curve, noisegate_protocol:suite_curve(Suite))}
-     || {Suite, Curve} <- [{aesgcm_sha512_448, dh448},
-                           {chachapoly_blake2b_448, dh448},
-                           {aesgcm_sha512_p384, dhp384},
-                           {chachapoly_blake2b_p384, dhp384},
-                           {aesgcm_sha512_448_mlkem1024, {hybrid, dh448, mlkem1024}},
-                           {chachapoly_blake2b_448_mlkem1024, {hybrid, dh448, mlkem1024}},
-                           {aesgcm_sha512_p384_mlkem1024, {hybrid, dhp384, mlkem1024}},
-                           {chachapoly_blake2b_p384_mlkem1024, {hybrid, dhp384, mlkem1024}}]].
+suite_key_types_test_() ->
+    [{atom_to_list(Suite), ?_assertEqual(KT, noisegate_protocol:suite_key_type(Suite))}
+     || {Suite, KT} <- [{aesgcm_sha256_25519_mlkem768, {hybrid, dh25519, mlkem768}},
+                        {chachapoly_blake2s_25519_mlkem768, {hybrid, dh25519, mlkem768}},
+                        {aesgcm_sha512_448_mlkem1024, {hybrid, dh448, mlkem1024}},
+                        {chachapoly_blake2b_448_mlkem1024, {hybrid, dh448, mlkem1024}},
+                        {aesgcm_sha512_p384_mlkem1024, {hybrid, dhp384, mlkem1024}},
+                        {chachapoly_blake2b_p384_mlkem1024, {hybrid, dhp384, mlkem1024}}]].
 
 noise_names_test_() ->
     [{atom_to_list(Suite), ?_assertEqual(Name, noisegate_protocol:noise_name(Suite))}
      || {Suite, Name} <- [
-                          {aesgcm_sha512_448,                <<"Noise_IK_448_AESGCM_SHA512">>},
-                          {chachapoly_blake2b_448,           <<"Noise_IK_448_ChaChaPoly_BLAKE2b">>},
-                          {aesgcm_sha512_p384,               <<"Noise_IK_P384_AESGCM_SHA512">>},
-                          {chachapoly_blake2b_p384,          <<"Noise_IK_P384_ChaChaPoly_BLAKE2b">>},
-                          {aesgcm_sha512_448_mlkem1024,      <<"Noise_hybridIK_448+MLKEM1024_AESGCM_SHA512">>},
-                          {chachapoly_blake2b_448_mlkem1024, <<"Noise_hybridIK_448+MLKEM1024_ChaChaPoly_BLAKE2b">>},
-                          {aesgcm_sha512_p384_mlkem1024,     <<"Noise_hybridIK_P384+MLKEM1024_AESGCM_SHA512">>},
-                          {chachapoly_blake2b_p384_mlkem1024,<<"Noise_hybridIK_P384+MLKEM1024_ChaChaPoly_BLAKE2b">>}
+                          {aesgcm_sha256_25519_mlkem768,      <<"Noise_hybridIK_25519+MLKEM768_AESGCM_SHA256">>},
+                          {chachapoly_blake2s_25519_mlkem768, <<"Noise_hybridIK_25519+MLKEM768_ChaChaPoly_BLAKE2s">>},
+                          {aesgcm_sha512_448_mlkem1024,       <<"Noise_hybridIK_448+MLKEM1024_AESGCM_SHA512">>},
+                          {chachapoly_blake2b_448_mlkem1024,  <<"Noise_hybridIK_448+MLKEM1024_ChaChaPoly_BLAKE2b">>},
+                          {aesgcm_sha512_p384_mlkem1024,      <<"Noise_hybridIK_P384+MLKEM1024_AESGCM_SHA512">>},
+                          {chachapoly_blake2b_p384_mlkem1024, <<"Noise_hybridIK_P384+MLKEM1024_ChaChaPoly_BLAKE2b">>}
                          ]].
 
 hello_header_roundtrip_test_() ->
@@ -59,13 +52,14 @@ hello_header_roundtrip_test_() ->
             end) || Suite <- noisegate_protocol:known_suites()].
 
 hello_accepts_longer_msg1_test() ->
-    SuiteId = noisegate_protocol:suite_id(aesgcm_sha512_448),
-    {Min, Max} = noisegate_protocol:msg1_length_range(aesgcm_sha512_448),
+    Suite = aesgcm_sha256_25519_mlkem768,
+    SuiteId = noisegate_protocol:suite_id(Suite),
+    {Min, Max} = noisegate_protocol:msg1_length_range(Suite),
     Msg1Len = Min + 1,
     ?assert(Msg1Len =< Max),
     Msg1 = binary:copy(<<0>>, Msg1Len),
     Hello = noisegate_protocol:hello(SuiteId, Msg1),
-    ?assertEqual({ok, aesgcm_sha512_448, Msg1Len},
+    ?assertEqual({ok, Suite, Msg1Len},
                  noisegate_protocol:parse_hello_header(binary:part(Hello, 0, 8))),
     ?assertEqual(Msg1, binary:part(Hello, 8, Msg1Len)).
 
@@ -73,7 +67,7 @@ unknown_suite_test_() ->
     [?_assertEqual({reject, 2},
                    noisegate_protocol:parse_hello_header(
                      <<"NSGT", 2, Id, 32:16>>))
-     || Id <- [0, 5, 6, 7, 8, 9, 10, 15, 255]].
+     || Id <- [0, 7, 8, 9, 10, 11, 12, 13, 14, 15, 255]].
 
 parse_header_test() ->
     %% version
@@ -89,17 +83,19 @@ parse_header_test() ->
     ?assertEqual({error, bad_hello_header}, noisegate_protocol:parse_hello_header(<<>>)).
 
 combo_test() ->
-    ?assertEqual(2, length(noisegate_protocol:known_combos())),
+    ?assertEqual(4, length(noisegate_protocol:known_combos())),
     [begin
          Combo = noisegate_protocol:suite_combo(Suite),
          ?assert(lists:member(Combo, noisegate_protocol:known_combos())),
          ?assertEqual(Suite, noisegate_protocol:combo_suite(Combo,
-                                                            noisegate_protocol:suite_curve(Suite)))
+                                                            noisegate_protocol:suite_key_type(Suite)))
      end || Suite <- noisegate_protocol:known_suites()],
-    ?assertEqual(aesgcm_sha512_p384,
-                 noisegate_protocol:combo_suite(aesgcm_sha512, dhp384)),
-    ?assertEqual(aesgcm_sha512_448_mlkem1024,
-                 noisegate_protocol:combo_suite(aesgcm_sha512, {hybrid, dh448, mlkem1024})).
+    ?assertEqual(aesgcm_sha512_p384_mlkem1024,
+                 noisegate_protocol:combo_suite(aesgcm_sha512, {hybrid, dhp384, mlkem1024})),
+    ?assertEqual(aesgcm_sha256_25519_mlkem768,
+                 noisegate_protocol:combo_suite(aesgcm_sha256, {hybrid, dh25519, mlkem768})),
+    ?assertEqual(chachapoly_blake2s_25519_mlkem768,
+                 noisegate_protocol:combo_suite(chachapoly_blake2s, {hybrid, dh25519, mlkem768})).
 
 prologue_vector_test() ->
     Header = <<16#42, 16#4e, 16#43, 16#52, 2, 5, 0, 100>>,
@@ -166,7 +162,7 @@ encode_name_test() ->
 
 timestamp_test() ->
     SuiteId = 1,
-    PubKey = crypto:strong_rand_bytes(57),
+    PubKey = crypto:strong_rand_bytes(1216),
     Nonce = crypto:strong_rand_bytes(16),
     Timestamp = erlang:system_time(millisecond),
     EncTs = noisegate_protocol:encrypt_timestamp(SuiteId, PubKey, Nonce, Timestamp),
@@ -176,7 +172,7 @@ timestamp_test() ->
 
 mac1_test() ->
     SuiteId = 1,
-    PubKey = crypto:strong_rand_bytes(57),
+    PubKey = crypto:strong_rand_bytes(1216),
     Header = <<"NSGT", 2, 1, 0, 100>>,
     Nonce = crypto:strong_rand_bytes(16),
     EncTs = crypto:strong_rand_bytes(8),
@@ -205,22 +201,13 @@ wire_message_lengths_test_() ->
                              actual_flight_lengths(Suite, 3)),
                 ?assertEqual({Max, Msg2Len},
                              actual_flight_lengths(Suite, 255))
-            end) || Suite <- wire_length_suites()].
-
-wire_length_suites() ->
-    case mlkem_supported() of
-        true ->
-            noisegate_protocol:known_suites();
-        false ->
-            [Suite || Suite <- noisegate_protocol:known_suites(),
-                      noisegate_protocol:suite_pattern(Suite) =:= ik]
-    end.
+            end) || Suite <- noisegate_protocol:known_suites()].
 
 actual_flight_lengths(Suite, NameLen) ->
     NoiseName = noisegate_protocol:noise_name(Suite),
-    Curve = noisegate_protocol:suite_curve(Suite),
-    InitiatorKeys = herrie_keypair:new(Curve),
-    ResponderKeys = herrie_keypair:new(Curve),
+    KeyType = noisegate_protocol:suite_key_type(Suite),
+    InitiatorKeys = herrie_keypair:new(KeyType),
+    ResponderKeys = herrie_keypair:new(KeyType),
     Prologue = <<>>,
     {ok, Initiator0} =
         herrie:handshake([{noise, NoiseName}, {prologue, Prologue},
@@ -241,13 +228,6 @@ actual_flight_lengths(Suite, NameLen) ->
         herrie:step_handshake(Responder1, {send, <<>>}),
     _ = Initiator1,
     {byte_size(Msg1), byte_size(Msg2)}.
-
-mlkem_supported() ->
-    try crypto:supports(kems) of
-        Kems -> lists:member(mlkem1024, Kems)
-    catch
-        error:function_clause -> false
-    end.
 
 flip_byte(Binary, Index) ->
     <<Prefix:Index/binary, Byte, Suffix/binary>> = Binary,
