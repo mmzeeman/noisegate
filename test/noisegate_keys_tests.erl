@@ -433,7 +433,7 @@ check_peer_test_() ->
           K1 = new_pub(), K2 = new_pub(), K3 = new_pub(),
           B1 = base64:encode(K1), B2 = base64:encode(K2), B3 = base64:encode(K3),
           write_pub(Dir, "25519+MLKEM768_a.1.pub", [<<"noisegate-25519+MLKEM768 ", B1/binary, " a@h my laptop, 2024">>]),
-          write_pub(Dir, "25519+MLKEM768_a.2.pub", [<<"noisegate-448\t", B2/binary, "\ta@h\n\n">>]),
+          write_pub(Dir, "25519+MLKEM768_a.2.pub", [<<"noisegate-25519+MLKEM768\t", B2/binary, "\ta@h\n\n">>]),
           write_pub(Dir, "25519+MLKEM768_a.3.pub", [<<"\n", "noisegate-25519+MLKEM768 ", B3/binary, " a@h\r\n">>]),
           [?assertEqual(allowed, noisegate_keys:check_peer(<<"a@h">>, K, O)) || K <- [K1, K2, K3]]
       end) end},
