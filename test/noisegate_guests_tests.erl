@@ -306,7 +306,7 @@ list_test_() ->
           ?assertEqual(3, length(Lines)),
           Names = [N || [N | _] <- Lines],
           ?assertEqual([<<"a@h">>, <<"b@h">>, <<"c@h">>], Names),
-          [?assert(contains(Err, S)) || S <- ["link.pub", "symlink", "big.pub", "too large", "bad.pub", "missing_curve_prefix"]],
+          [?assert(contains(Err, S)) || S <- ["link.pub", "symlink", "big.pub", "too large", "bad.pub", "missing_key_type_prefix"]],
           ?assertNot(contains(Err, ".hidden")),
           {0, Out, <<>>} = run(["list", "-q" | G])
       end) end},

@@ -248,10 +248,10 @@ identity_test_() ->
                        noisegate_keys:load_or_generate(<<"a@h">>,
                                                        (maps:without([key_type], O))#{suite => aesgcm_sha512_p384_mlkem1024}))
       end) end},
-     {"identity keys for every classic key_type round-trip through their line",
+     {"identity keys for every hybrid key_type round-trip through their line",
       {timeout, 60, fun() -> with_dir(fun(B) ->
           lists:foreach(fun(KeyType) ->
-              Dir = filename:join(B, atom_to_list(KeyType)),
+              Dir = filename:join(B, noisegate_key_type:token(KeyType)),
               {Pub0, Sec0} = new_pair(KeyType),
               O = #{dir => Dir, key_type => KeyType,
                     keygen => fun() -> {Pub0, Sec0} end},
@@ -264,7 +264,7 @@ identity_test_() ->
               ?assertEqual(<<"noisegate-secret">>, Marker),
               ?assertEqual(iolist_to_binary(noisegate_key_type:token(KeyType)), Token),
               ?assertEqual(Sec0, base64:decode(B64)),
-              ?assertEqual(noisegate_key_type:dhlen(KeyType), byte_size(Sec0)),
+              ?assertEqual(noisegate_key_type:seckey_len(KeyType), byte_size(Sec0)),
               {ok, Info2} = noisegate_keys:load_or_generate(<<"a@h">>, O),
               ?assertNot(noisegate_keys:generated(Info2)),
               ?assertEqual(Pub0, noisegate_keys:public(Info2))
@@ -279,8 +279,8 @@ identity_test_() ->
       end) end},
      {"keygen option honored",
       fun() -> with_dir(fun(B) ->
-          Sec = crypto:strong_rand_bytes(2432),
-          O = (keyopts(B))#{keygen => fun() -> {<<>>, Sec} end},
+          {Pub, Sec} = new_pair({hybrid, dh25519, mlkem768}),
+          O = (keyopts(B))#{keygen => fun() -> {Pub, Sec} end},
           {ok, Info} = noisegate_keys:load_or_generate(<<"a@h">>, O),
           ?assertEqual(Sec, noisegate_keys:secret(Info)),
           ?assert(noisegate_keys:generated(Info)),
@@ -327,8 +327,8 @@ identity_test_() ->
       end) end},
      {"secret never logged",
       fun() -> with_dir(fun(B) ->
-          Sec = crypto:strong_rand_bytes(2432),
-          O = (keyopts(B))#{keygen => fun() -> {<<>>, Sec} end},
+          {Pub, Sec} = new_pair({hybrid, dh25519, mlkem768}),
+          O = (keyopts(B))#{keygen => fun() -> {Pub, Sec} end},
           {_, Logs} = with_log(fun() ->
               {ok, _} = noisegate_keys:load_or_generate(<<"a@h">>, O),
               {ok, _} = noisegate_keys:load_or_generate(<<"a@h">>, O)
