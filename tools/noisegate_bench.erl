@@ -5,13 +5,9 @@
 -export([main/0, measure/5, measure_mailbox/5,
          start_mailbox_receiver/1, mailbox_receiver/1]).
 
--define(SUITES, ["chachapoly_blake2b", "aesgcm_sha512",
-                 "aesgcm_sha256", "aesgcm_blake2b",
-                 "aesgcm_sha512_448", "chachapoly_blake2b_448", "aesgcm_blake2b_448",
-                 "aesgcm_sha512_p384", "chachapoly_blake2b_p384", "aesgcm_blake2b_p384",
-                 "aesgcm_sha512_p521", "chachapoly_blake2b_p521", "aesgcm_blake2b_p521",
-                 "aesgcm_sha512_bp384", "chachapoly_blake2b_bp384", "aesgcm_blake2b_bp384",
-                 "aesgcm_sha512_bp512", "chachapoly_blake2b_bp512", "aesgcm_blake2b_bp512"]).
+-define(SUITES, ["aesgcm_sha256_25519_mlkem768", "chachapoly_blake2s_25519_mlkem768",
+                 "aesgcm_sha512_448_mlkem1024", "chachapoly_blake2b_448_mlkem1024",
+                 "aesgcm_sha512_p384_mlkem1024", "chachapoly_blake2b_p384_mlkem1024"]).
 -define(DEFAULTS,
         #{suites => ?SUITES,
           compressions => ["none", "zlib:256", "zlib:1024"],
@@ -289,17 +285,17 @@ start_pair(Carrier, Root, Settings) ->
                 inet_tcp -> ok;
                 inet_tls -> ok;
                 noisegate ->
-                    Curve = noisegate_keys:curve(KeysA),
+                    KeyType = noisegate_keys:key_type(KeysA),
                     {ok, _} = noisegate_keys:add_peer(NodeNameA,
                                                       noisegate_keys:public(KeysA),
                                                       #{authorized_dirs => AuthB,
                                                         node_name => NodeNameB,
-                                                        curve => Curve}),
+                                                        key_type => KeyType}),
                     {ok, _} = noisegate_keys:add_peer(NodeNameB,
                                                       noisegate_keys:public(KeysB),
                                                       #{authorized_dirs => AuthA,
                                                         node_name => NodeNameA,
-                                                        curve => noisegate_keys:curve(KeysB)})
+                                                        key_type => noisegate_keys:key_type(KeysB)})
             end,
             {PeerA, PeerB, NodeB}
         catch
@@ -361,8 +357,8 @@ bench_optfile(Name, Root, Dir, AuthDir, Settings) ->
              {generate, false},
              {accept_compression, true},
              {padding, none},
-             {accept_suites, [aesgcm_sha512, chachapoly_blake2b,
-                              aesgcm_sha256, aesgcm_blake2b]},
+             {accept_suites, [aesgcm_sha256, chachapoly_blake2s,
+                              aesgcm_sha512, chachapoly_blake2b]},
              {suite, list_to_atom(maps:get(suite, Settings))},
              {compression, maps:get(compression, Settings)},
              {chunk_size, maps:get(chunk_size, Settings)}],
@@ -638,7 +634,7 @@ valid_compression(_) -> false.
 usage() ->
     io:format(standard_error,
               "Usage: tools/noisegate_bench [options]~n"
-              "  --suites comma,list       Noise suites (default: all 19)~n"
+              "  --suites comma,list       Noise suites (default: all 6)~n"
               "  --compressions comma,list none,zlib:N (default: none,zlib:256,zlib:1024)~n"
               "  --chunk-sizes comma,list  1..65518 (default: 1024,16384,65518)~n"
               "  --small-sizes comma,list  Small payload sizes (default: 32,256,1024)~n"
