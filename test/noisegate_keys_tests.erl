@@ -582,7 +582,7 @@ add_remove_test_() ->
           O = #{authorized_dirs => [Dir], node_name => <<"me@h">>, key_type => {hybrid, dhp384, mlkem1024}},
           {Pub, _} = new_pair({hybrid, dhp384, mlkem1024}),
           {ok, P} = noisegate_keys:add_peer(<<"a@h">>, Pub, O),
-          ?assertEqual("P384_a@h.pub", filename:basename(P)),
+          ?assertEqual("P384+MLKEM1024_a@h.pub", filename:basename(P)),
           {ok, PContent} = file:read_file(P),
           ?assertEqual(iolist_to_binary(auth_content({hybrid, dhp384, mlkem1024}, <<"a@h">>, Pub)), PContent),
           ?assertEqual(allowed, noisegate_keys:check_peer(<<"a@h">>, Pub, O)),
@@ -601,7 +601,7 @@ add_remove_test_() ->
           ?assertEqual({error, invalid_key}, noisegate_keys:add_peer(<<"b@h">>, KP384, O)),
           {ok, _} = noisegate_keys:add_peer(<<"b@h">>, KP384, O#{key_type => {hybrid, dhp384, mlkem1024}}),
           ?assertEqual(0, length([N || N <- element(2, file:list_dir(Dir)),
-                                     N =/= "25519+MLKEM768_a@h.pub" andalso N =/= "P384_b@h.pub"]))
+                                     N =/= "25519+MLKEM768_a@h.pub" andalso N =/= "P384+MLKEM1024_b@h.pub"]))
       end) end},
      {"concurrent add_peer for different peers",
       fun() -> with_dir(fun(B) ->
@@ -709,8 +709,8 @@ list_peers_test_() ->
           {ok, Entries, Skips} = noisegate_keys:list_peers(O),
           ?assertMatch([#{name := <<"a@h">>, key_type := {hybrid, dhp384, mlkem1024}}], Entries),
           Reasons = maps:from_list([{filename:basename(F), R} || #{file := F, reason := R} <- Skips]),
-          ?assertMatch(#{"25519+MLKEM768_wrong.pub" := {curve_prefix_mismatch, {hybrid, dh25519, mlkem768}, {hybrid, dhp384, mlkem1024}},
-                         "P384_wrong.pub" := {curve_prefix_mismatch, {hybrid, dhp384, mlkem1024}, {hybrid, dh25519, mlkem768}}},
+          ?assertMatch(#{"25519+MLKEM768_wrong.pub" := {key_type_prefix_mismatch, {hybrid, dh25519, mlkem768}, {hybrid, dhp384, mlkem1024}},
+                         "P384_wrong.pub" := unknown_key_type_prefix},
                        Reasons),
           %% neither mismatched file is ever read under either key_type alone
           ?assertEqual(unknown_name, noisegate_keys:check_peer(<<"a@h">>, K448, O)),

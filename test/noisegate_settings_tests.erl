@@ -85,7 +85,7 @@ key_options_test_() ->
                     "{key_file, \"custom_key\"}.\n"
                     "{generate, false}.\n"
                     "{authorized_dirs, [\"/a\", \"/b\"]}.\n"
-                    "{authorized_keys, [{\"448\", \"QUJD\", \"a@h\"}]}.\n",
+                    "{authorized_keys, [{\"25519+MLKEM768\", \"QUJD\", \"a@h\"}]}.\n",
                     fun(Path) ->
               {ok, Settings} = noisegate_settings:parse(#{optfile => Path}),
               ?assertEqual(#{dir => "/keys",
