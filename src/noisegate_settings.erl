@@ -94,60 +94,14 @@ carrier_values(File) ->
     end.
 
 key_option_settings(File) ->
-    lists:foldl(fun(Key, Acc) ->
-                        case maps:find(Key, File) of
-                            {ok, Value} -> maps:put(option_atom(Key), Value, Acc);
-                            error -> Acc
-                        end
-                end,
-                #{},
-                key_option_keys()).
-
-key_option_keys() ->
-    ["dir",
-     "key_file",
-     "generate",
-     "authorized_dirs",
-     "authorized_keys"].
+    pick(File, [dir, key_file, generate, authorized_dirs, authorized_keys]).
 
 policy_settings(File) ->
-    lists:foldl(fun(Key, Acc) ->
-                        case maps:find(Key, File) of
-                            {ok, Value} -> maps:put(option_atom(Key), Value, Acc);
-                            error -> Acc
-                        end
-                end,
-                #{},
-                policy_keys()).
+    pick(File, [chunk_size, padding, compression, rekey_after, max_packet,
+                accept_compression, max_bytes_without_rekey]).
 
-policy_keys() ->
-    ["chunk_size",
-     "padding",
-     "compression",
-     "rekey_after",
-     "max_packet",
-     "accept_compression",
-     "max_bytes_without_rekey"].
-
-option_atom("dir") -> dir;
-option_atom("generate") -> generate;
-option_atom("authorized_dirs") -> authorized_dirs;
-option_atom("authorized_keys") -> authorized_keys;
-option_atom("key_file") -> key_file;
-option_atom("chunk_size") -> chunk_size;
-option_atom("padding") -> padding;
-option_atom("compression") -> compression;
-option_atom("rekey_after") -> rekey_after;
-option_atom("max_packet") -> max_packet;
-option_atom("accept_compression") -> accept_compression;
-option_atom("max_bytes_without_rekey") -> max_bytes_without_rekey;
-option_atom("handshake_timeout_ms") -> handshake_timeout_ms;
-option_atom("suite") -> suite;
-option_atom("accept_suites") -> accept_suites;
-option_atom("max_pending") -> max_pending;
-option_atom("send_timeout_ms") -> send_timeout_ms;
-option_atom("clock_skew_ms") -> clock_skew_ms;
-option_atom("replay_cache_max") -> replay_cache_max.
+pick(File, Keys) ->
+    #{Key => Value || Key <- Keys, {ok, Value} <- [maps:find(atom_to_list(Key), File)]}.
 
 file_value(Key, File, Default) ->
     maps:get(Key, File, Default).

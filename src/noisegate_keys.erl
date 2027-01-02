@@ -632,20 +632,22 @@ authorized_line(NodeName, Key, KeyType) ->
 -spec valid_node_name(term()) -> boolean().
 valid_node_name(Name) when is_binary(Name), byte_size(Name) =< ?MAX_NAME ->
     case binary:split(Name, <<"@">>, [global]) of
+        [<<>>, _] -> false;
+        [_, <<>>] -> false;
         [Left, Right] ->
-            valid_part(Left) andalso valid_part(Right)
-                andalso binary:match(Name, <<"..">>) =:= nomatch;
+            valid_part(Left) andalso valid_part(Right);
+                %andalso binary:match(Name, <<"..">>) =:= nomatch;
         _ ->
             false
     end;
 valid_node_name(_) ->
     false.
 
-valid_part(<<>>) -> false;
 valid_part(<<$., _/binary>>) -> false;
 valid_part(Part) -> valid_chars(Part).
 
 valid_chars(<<>>) -> true;
+valid_chars(<<"..", _>>) -> false;
 valid_chars(<<C, Rest/binary>>) when C >= $a, C =< $z;
                                      C >= $A, C =< $Z;
                                      C >= $0, C =< $9;
