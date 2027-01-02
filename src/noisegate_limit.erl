@@ -1,9 +1,9 @@
-%% @author Maas-Maarten Zeeman <mmzeeman@xs4all.nl>
-%% @copyright 2026 Maas-Maarten Zeeman
+%% @author MM Zeeman <mm@z33m4n.nl>
+%% @copyright 2026 MM Zeeman
 %% @doc Process-free admission control for pending handshakes.
 %% @end
 
-%% Copyright 2026 Maas-Maarten Zeeman <mmzeeman@xs4all.nl>
+%% Copyright 2026 MM Zeeman <mm@z33m4n.nl>
 %%
 %% Licensed under the Apache License, Version 2.0 (the "License");
 %% you may not use this file except in compliance with the License.
@@ -31,22 +31,18 @@ new(Limit) when is_integer(Limit), Limit > 0 ->
     {noisegate_limit, Limit, atomics:new(1, [])}.
 
 %% Acquires one pending-handshake slot. The carrier passes a limit_handle in Opts.
+%% The slot belongs to the calling process: it is freed by release/0,1 from that
+%% process, or when that process dies (also when it is killed, which skips any
+%% `after' clause).
 -spec acquire(map()) -> ok | {error, busy}.
 acquire(Opts) when is_map(Opts) ->
     case handle(Opts) of
-        {ok, Handle} ->
-            {noisegate_limit, HandleLimit, Ref} = Handle,
-            Limit = maps:get(max_pending, Opts, HandleLimit),
-            case is_integer(Limit) andalso Limit > 0 of
-                true ->
-                    case reserve(Ref, Limit) of
-                        ok ->
-                            remember(Handle),
-                            ok;
-                        {error, busy} = Error ->
-                            Error
-                    end;
-                false -> {error, busy}
+        {ok, {noisegate_limit, HandleLimit, Ref} = Handle} ->
+            case maps:get(max_pending, Opts, HandleLimit) of
+                Limit when is_integer(Limit), Limit > 0 ->
+                    start_guard(Handle, Ref, Limit);
+                _ ->
+                    {error, busy}
             end;
         error ->
             {error, busy}
@@ -54,20 +50,16 @@ acquire(Opts) when is_map(Opts) ->
 acquire(_) ->
     {error, busy}.
 
-%% Releases one pending-handshake slot acquired with acquire/1.
+%% Releases the caller's most recently acquired slot.
 -spec release() -> ok.
 release() ->
-    case get(?ACQUISITIONS) of
-        [Handle | Rest] ->
-            put_or_erase(Rest),
-            release_counter(Handle);
-        _ ->
-            case handle(#{}) of
-                {ok, Handle} -> release_counter(Handle);
-                error -> ok
-            end
+    case acquisitions() of
+        [{Handle, _Guard} | _] -> release(Handle);
+        [] -> ok
     end.
 
+%% Releases one slot of this handle held by the caller. Does nothing when the
+%% caller holds none.
 -spec release(map() | handle()) -> ok.
 release(Opts) when is_map(Opts) ->
     case handle(Opts) of
@@ -75,35 +67,64 @@ release(Opts) when is_map(Opts) ->
         error -> ok
     end;
 release({noisegate_limit, _Limit, _Ref} = Handle) ->
-    forget(Handle),
-    release_counter(Handle).
-
-release_counter({noisegate_limit, _Limit, Ref}) ->
-    atomics:sub(Ref, 1, 1),
-    ok.
-
-remember(Handle) ->
-    put(?ACQUISITIONS, [Handle | acquisition_stack()]),
-    ok.
-
-forget(Handle) ->
-    Stack = acquisition_stack(),
-    case lists:delete(Handle, Stack) of
-        [] -> erase(?ACQUISITIONS);
-        Remaining -> put(?ACQUISITIONS, Remaining)
-    end,
-    ok.
-
-acquisition_stack() ->
-    case get(?ACQUISITIONS) of
-        undefined -> [];
-        Stack -> Stack
+    case lists:keytake(Handle, 1, acquisitions()) of
+        {value, {Handle, Guard}, Rest} ->
+            _ = put(?ACQUISITIONS, Rest),
+            stop_guard(Guard);
+        false ->
+            ok
     end.
 
-put_or_erase([]) ->
-    erase(?ACQUISITIONS);
-put_or_erase(Stack) ->
-    put(?ACQUISITIONS, Stack).
+acquisitions() ->
+    case get(?ACQUISITIONS) of
+        undefined -> [];
+        Acquisitions -> Acquisitions
+    end.
+
+%% The guard reserves the slot itself and monitors the caller, so there is no
+%% moment at which the caller can die while holding an unwatched slot.
+start_guard(Handle, Ref, Limit) ->
+    Owner = self(),
+    {Guard, Monitor} = spawn_monitor(fun() -> guard(Owner, Ref, Limit) end),
+    receive
+        {Guard, ok} ->
+            erlang:demonitor(Monitor, [flush]),
+            _ = put(?ACQUISITIONS, [{Handle, Guard} | acquisitions()]),
+            ok;
+        {Guard, {error, busy} = Error} ->
+            erlang:demonitor(Monitor, [flush]),
+            Error;
+        {'DOWN', Monitor, process, Guard, _Reason} ->
+            {error, busy}
+    end.
+
+guard(Owner, Ref, Limit) ->
+    OwnerMonitor = erlang:monitor(process, Owner),
+    case reserve(Ref, Limit) of
+        ok ->
+            Owner ! {self(), ok},
+            receive
+                {release, Owner, Tag} ->
+                    atomics:sub(Ref, 1, 1),
+                    Owner ! {Tag, released};
+                {'DOWN', OwnerMonitor, process, Owner, _Reason} ->
+                    atomics:sub(Ref, 1, 1)
+            end;
+        {error, busy} = Error ->
+            Owner ! {self(), Error}
+    end.
+
+%% Synchronous, so the slot is free when release returns.
+stop_guard(Guard) ->
+    Monitor = erlang:monitor(process, Guard),
+    Guard ! {release, self(), Monitor},
+    receive
+        {Monitor, released} ->
+            erlang:demonitor(Monitor, [flush]),
+            ok;
+        {'DOWN', Monitor, process, Guard, _Reason} ->
+            ok
+    end.
 
 handle(Opts) ->
     case maps:find(limit_handle, Opts) of

@@ -1,9 +1,9 @@
-%% @author Maas-Maarten Zeeman <mmzeeman@xs4all.nl>
-%% @copyright 2026 Maas-Maarten Zeeman
+%% @author MM Zeeman <mm@z33m4n.nl>
+%% @copyright 2026 MM Zeeman
 %% @doc Key management cli tool to manage the key directory.
 %% @end
 
-%% Copyright 2026 Maas-Maarten Zeeman <mmzeeman@xs4all.nl>
+%% Copyright 2026 MM Zeeman <mm@z33m4n.nl>
 %%
 %% Licensed under the Apache License, Version 2.0 (the "License");
 %% you may not use this file except in compliance with the License.
@@ -20,12 +20,12 @@
 -module(noisegate_guests).
 
 % Command line tool to manage the key directory and the authorized directories
-% ("guests") of a node. A thin layer over `noisegate_keys`; it only edits files and
+% ("guests") of a node. A thin layer over `noisegate_keys'; it only edits files and
 % does not talk to a running node.
 %
-% Built as an escript (`rebar3 escriptize`); the herrie beams are included in
-% the escript. Uses only `noisegate_keys` (and through it `herrie_keypair`),
-% `crypto`, `logger` and the standard library. Secret key material is never
+% Built as an escript (`rebar3 escriptize'); the herrie beams are included in
+% the escript. Uses only `noisegate_keys' (and through it `herrie_keypair'),
+% `crypto', `logger' and the standard library. Secret key material is never
 % printed.
 %
 % Exit codes: 0 ok, 1 not found, 2 usage error, 3 error (I/O, permissions,
@@ -47,10 +47,31 @@
 main(Args) ->
     %% noisegate_keys logs every skipped file; the tool reports them itself.
     logger:set_primary_config(level, none),
-    {Code, Out, Err} = run(Args, #{stdin => fun read_stdin/0}),
-    io:put_chars(standard_io, Out),
-    io:put_chars(standard_error, Err),
-    erlang:halt(Code).
+    case check_mlkem() of
+        ok ->
+            {Code, Out, Err} = run(Args, #{stdin => fun read_stdin/0}),
+            io:put_chars(standard_io, Out),
+            io:put_chars(standard_error, Err),
+            erlang:halt(Code);
+        {error, Reason} ->
+            io:format(standard_error, "noisegate_guests: ~ts~n", [Reason]),
+            erlang:halt(3)
+    end.
+
+%% ML-KEM requires OTP 28.1+ with OpenSSL 3.5+. Both mlkem768 and mlkem1024
+%% are needed for the hybrid key types.
+check_mlkem() ->
+    Supported = herrie_kem:supported(),
+    Missing = [Kem || Kem <- [mlkem768, mlkem1024],
+                      not lists:member(Kem, Supported)],
+    case Missing of
+        [] ->
+            ok;
+        _ ->
+            {error, io_lib:format("ML-KEM is not available (missing: ~p, supported: ~p). "
+                                  "Need OTP 28.1+ with OpenSSL 3.5+.",
+                                  [Missing, Supported])}
+    end.
 
 % "Runs a command line; returns the exit code and what to print.".
 -spec run([string()], env()) -> {0..4, iodata(), iodata()}.
@@ -101,10 +122,10 @@ spec(Cmd) ->
                "-h" => {help, flag}, "--help" => {help, flag}},
     Extra = case Cmd of
                 "init" -> #{"--no-generate" => {no_generate, flag},
-                            "--curve" => {curve, value}};
+                            "--key-type" => {key_type, value}};
                 "add" -> #{"--comment" => {comment, value}, "--line" => {line, value},
                            "--fingerprint" => {fingerprint, value},
-                           "--curve" => {curve, value}};
+                           "--key-type" => {key_type, value}};
                 "remove" -> #{"--fingerprint" => {fingerprint, value}, "--all" => {all, flag}};
                 "show" -> #{"--self" => {self, flag}};
                 "list" -> #{};
@@ -164,29 +185,30 @@ usage() ->
     "Usage: noisegate_guests <command> [options]\n"
     "\n"
     "Commands:\n"
-    "  init --node NAME [--curve CURVE] [--no-generate]\n"
-    "                                     create the directories and the identity key\n"
-    "                                     (default curve: 448), print this node's\n"
-    "                                     authorized line (curve, key, name) and fingerprint\n"
-    "  add NAME KEY --curve CURVE [--comment TEXT] [--fingerprint FP]\n"
-    "  add --line \"noisegate-CURVE KEY NAME [comment]\" [--curve CURVE] [--fingerprint FP]\n"
-    "  add -                              read the output of init/show --self from stdin\n"
-    "                                     (a noisegate-CURVE KEY NAME line; lines starting with\n"
-    "                                     # are ignored); the curve of the key comes\n"
-    "                                     from the line or --curve\n"
+    "  init --node NAME [--key-type TYPE] [--no-generate]\n"
+    "                                      create the directories and the identity key\n"
+    "                                      (default key type: 25519+MLKEM768), print\n"
+    "                                      this node's authorized line (key type, key,\n"
+    "                                      name) and fingerprint\n"
+    "  add NAME KEY --key-type TYPE [--comment TEXT] [--fingerprint FP]\n"
+    "  add --line \"noisegate-KEYTYPE KEY NAME [comment]\" [--key-type TYPE] [--fingerprint FP]\n"
+    "  add -                               read the output of init/show --self from stdin\n"
+    "                                      (a noisegate-KEYTYPE KEY NAME line; lines starting\n"
+    "                                      with # are ignored); the key type of the key comes\n"
+    "                                      from the line or --key-type\n"
     "  remove NAME [--fingerprint FP | --all]\n"
-    "  show NAME                          authorized entries for NAME\n"
-    "  show --self --node NAME            this node's own authorized line and fingerprint\n"
-    "  list                               all authorized entries\n"
-    "  check NAME FINGERPRINT             exit 0 if NAME has an entry with this fingerprint\n"
+    "  show NAME                           authorized entries for NAME\n"
+    "  show --self --node NAME             this node's own authorized line and fingerprint\n"
+    "  list                                all authorized entries\n"
+    "  check NAME FINGERPRINT              exit 0 if NAME has an entry with this fingerprint\n"
     "\n"
     "Options (all commands):\n"
     "  --dir DIR             node key directory (default: $NOISEGATE_DIR, then the user config dir)\n"
     "  --authorized-dir DIR  authorized directory, repeatable; `add` writes to the first\n"
     "  --node NAME           this node's name (to locate the default key directory)\n"
-    "  --curve CURVE         curve of the key: 25519, 448, P384, P521, BP384 or BP512\n"
-    "                        (default: 448); curves other than 25519 and 448 are\n"
-    "                        herrie-specific, not standard Noise DH functions\n"
+    "  --key-type TYPE       key type: 25519+MLKEM768, 448+MLKEM1024 or P384+MLKEM1024\n"
+    "                        (default: 25519+MLKEM768); needs OTP 28.1+ with OpenSSL 3.5+\n"
+    "                        for ML-KEM\n"
     "  -q, --quiet           only print errors and the primary result value\n"
     "  -h, --help            this text\n"
     "\n"
@@ -238,8 +260,8 @@ no_positional([A | _]) -> throw({usage, "unexpected argument: " ++ printable(A)}
 %%% init / show --self
 
 identity_output(Node, Info, O) ->
-    Curve = noisegate_keys:curve(Info),
-    Line = string:trim(noisegate_keys:authorized_line(Node, noisegate_keys:public(Info), Curve),
+    KeyType = noisegate_keys:key_type(Info),
+    Line = string:trim(noisegate_keys:authorized_line(Node, noisegate_keys:public(Info), KeyType),
                        trailing, "\n"),
     Fp = noisegate_keys:fingerprint(Info),
     case maps:is_key(quiet, O) of
@@ -262,14 +284,14 @@ cmd_show_self(O) ->
 %%% add
 
 cmd_add(O, Pos, Env) ->
-    {Name0, Key0, LineComment, LineCurve} = add_input(O, Pos, Env),
+    {Name0, Key0, LineComment, LineKeyType} = add_input(O, Pos, Env),
     Name = valid_name(Name0),
-    Curve = add_curve(O, LineCurve),
-    Key = decode_key(Key0, Curve),
+    KeyType = add_key_type(O, LineKeyType),
+    Key = decode_key(Key0, KeyType),
     Comment = comment(O, LineComment),
     Fp = noisegate_keys:fingerprint(Key),
     check_expected(O, Fp, Name),
-    Opts = (keys_opts(O, undefined))#{curve => Curve},
+    Opts = (keys_opts(O, undefined))#{key_type => KeyType},
     FirstDir = case noisegate_keys:authorized_dirs(node_for(O), Opts) of
                    [D | _] -> D;
                    [] -> fail(2, "no authorized directory")
@@ -301,36 +323,36 @@ add_input(O, Pos, Env) ->
         {error, _} -> throw({usage, "add: expected NAME KEY, --line LINE, or -"})
     end.
 
-%% The curve of the key comes from the curve field of the input line (the
-%% output of `init` and `show --self` carries it), or from the --curve option.
-%% Both together must agree. Without either, the default curve (448) is used.
-add_curve(O, LineCurve) ->
-    OptCurve = case maps:find(curve, O) of
+%% The key type of the key comes from the key type field of the input line (the
+%% output of `init' and `show --self' carries it), or from the --key-type option.
+%% Both together must agree. Without either, the default key type is used.
+add_key_type(O, LineKeyType) ->
+    OptKeyType = case maps:find(key_type, O) of
                    {ok, Str} ->
-                       case noisegate_curves:from_token(string:trim(Str)) of
-                           {ok, C} -> C;
-                           error -> throw({usage, "unknown curve: " ++ printable(Str)})
+                       case noisegate_key_type:from_token(string:trim(Str)) of
+                           {ok, ParsedKT} -> ParsedKT;
+                           error -> throw({usage, "unknown key type: " ++ printable(Str)})
                        end;
                    error ->
                        undefined
                end,
-    case {OptCurve, LineCurve} of
+    case {OptKeyType, LineKeyType} of
         {undefined, undefined} ->
-            noisegate_curves:default();
-        {undefined, Curve} ->
-            Curve;
-        {Curve, undefined} ->
-            Curve;
-        {Curve, Curve} ->
-            Curve;
+            noisegate_key_type:default();
+        {undefined, LKT} ->
+            LKT;
+        {OKT, undefined} ->
+            OKT;
+        {OKT, LKT} when OKT =:= LKT ->
+            OKT;
         {Opt, Line} ->
-            throw({usage, io_lib:format("curve mismatch: --curve ~ts but the input line "
-                                        "says ~ts", [noisegate_curves:token(Opt),
-                                                     noisegate_curves:token(Line)])})
+            throw({usage, io_lib:format("key type mismatch: --key-type ~ts but the input line "
+                                        "says ~ts", [noisegate_key_type:token(Opt),
+                                                     noisegate_key_type:token(Line)])})
     end.
 
 %% Splits the input into one entry line
-%% `noisegate-CURVE KEY NAME [comment]'; the curve field is part of the line.
+%% `noisegate-KEYTYPE KEY NAME [comment]'; the key type field is part of the line.
 parse_line(Text) ->
     Lines = [L || L <- string:split(Text, "\n", all), string:trim(L) =/= "",
                   hd(string:trim(L)) =/= $#],
@@ -338,22 +360,22 @@ parse_line(Text) ->
         [Only] ->
             entry_line(Only);
         _ ->
-            throw({usage, "expected a line of the form: noisegate-CURVE KEY NAME [comment]"})
+            throw({usage, "expected a line of the form: noisegate-KEYTYPE KEY NAME [comment]"})
     end.
 
 entry_line(Line) ->
     Trimmed = string:trim(Line),
     case string:lexemes(Trimmed, " \t") of
-        ["noisegate-" ++ CurveStr, K, N | C] ->
-            case noisegate_curves:from_token(CurveStr) of
-                {ok, Curve} ->
+        ["noisegate-" ++ KeyTypeStr, K, N | C] ->
+            case noisegate_key_type:from_token(KeyTypeStr) of
+                {ok, KeyType} ->
                     {N, K, case C of [] -> none; _ -> lists:flatten(lists:join(" ", C)) end,
-                     Curve};
+                     KeyType};
                 error ->
-                    throw({usage, "unknown curve: " ++ printable("noisegate-" ++ CurveStr)})
+                    throw({usage, "unknown key type: " ++ printable("noisegate-" ++ KeyTypeStr)})
             end;
         _ ->
-            throw({usage, "expected a line of the form: noisegate-CURVE KEY NAME [comment]"})
+            throw({usage, "expected a line of the form: noisegate-KEYTYPE KEY NAME [comment]"})
     end.
 
 stdin_text(Env) ->
@@ -468,10 +490,10 @@ cmd_show(O, Pos) ->
                 true ->
                     {0, [[F, "\n"] || F <- fingerprints(Entries)], []};
                 false ->
-                    Blocks = [["name: ", N, "\ncurve: ", noisegate_curves:token(Cu),
+                    Blocks = [["name: ", N, "\nkey type: ", noisegate_key_type:token(KT),
                                "\nfingerprint: ", F, "\nkey: ", base64:encode(K),
                                "\ncomment: ", C, "\nfile: ", File, "\ndirectory: ", D, "\n"]
-                              || #{name := N, fingerprint := F, key := K, curve := Cu,
+                              || #{name := N, fingerprint := F, key := K, key_type := KT,
                                    comment := C,
                                    file := File, dir := D} <- Entries],
                     {0, lists:join("\n", Blocks), []}
@@ -559,10 +581,10 @@ valid_name(Str) ->
         false -> throw({usage, "invalid node name: " ++ printable(Str)})
     end.
 
-%% Exactly dhpklen bytes of `Curve`, in canonical padded base64.
-decode_key(Str, Curve) ->
+%% Exactly pubkey_len bytes of `KeyType', in canonical padded base64.
+decode_key(Str, KeyType) ->
     Bin = unicode:characters_to_binary(Str),
-    case noisegate_curves:dhpklen(Curve) of
+    case noisegate_key_type:pubkey_len(KeyType) of
         Len ->
             try base64:decode(Bin) of
                 Key when byte_size(Key) =:= Len ->
@@ -606,18 +628,18 @@ keys_opts(O, Node) ->
                {ok, D} -> #{dir => D};
                error -> env_dir()
            end,
-    WithCurve = case maps:find(curve, O) of
+    WithKeyType = case maps:find(key_type, O) of
                     {ok, Str} ->
-                        case noisegate_curves:from_token(string:trim(Str)) of
-                            {ok, C} -> Base#{curve => C};
-                            error -> throw({usage, "unknown curve: " ++ printable(Str)})
+                        case noisegate_key_type:from_token(string:trim(Str)) of
+                            {ok, KT} -> Base#{key_type => KT};
+                            error -> throw({usage, "unknown key type: " ++ printable(Str)})
                         end;
                     error ->
                         Base
                 end,
     WithAuth = case maps:find(authorized_dir, O) of
-                   {ok, Dirs} -> WithCurve#{authorized_dirs => Dirs};
-                   error -> WithCurve
+                   {ok, Dirs} -> WithKeyType#{authorized_dirs => Dirs};
+                   error -> WithKeyType
                end,
     WithAuth1 = case maps:is_key(authorized_dirs, WithAuth) of
                     true -> WithAuth;
@@ -656,20 +678,20 @@ format_reason({not_regular_file, Path}) ->
 format_reason({bad_key, Path}) ->
     io_lib:format("invalid key file ~ts", [Path]);
 format_reason({wrong_key_format, Path}) ->
-    io_lib:format("~ts is not a valid `noisegate-secret <curve> <private key>' line; "
+    io_lib:format("~ts is not a valid `noisegate-secret <keytype> <private key>' line; "
                   "regenerate the key", [Path]);
-format_reason({unknown_curve, Path, Token}) ->
-    io_lib:format("~ts names the unknown curve ~ts; supported curves are 25519, 448, P384, "
-                  "P521, BP384 and BP512", [Path, Token]);
-format_reason({bad_key_length, Path, Curve, Expected}) ->
-    io_lib:format("~ts does not hold a ~b-byte key for curve ~ts",
-                  [Path, Expected, noisegate_curves:token(Curve)]);
-format_reason({curve_mismatch, Path, KeyCurve, SuiteCurve}) ->
+format_reason({unknown_key_type, Path, Token}) ->
+    io_lib:format("~ts names the unknown key type ~ts; supported key types are 25519+MLKEM768, "
+                  "448+MLKEM1024 and P384+MLKEM1024", [Path, Token]);
+format_reason({bad_key_length, Path, KeyType, Expected}) ->
+    io_lib:format("~ts does not hold a ~b-byte key for key type ~ts",
+                  [Path, Expected, noisegate_key_type:token(KeyType)]);
+format_reason({key_type_mismatch, Path, KeyKeyType, SuiteKeyType}) ->
     io_lib:format("~ts holds a ~ts key, but the configured suite uses ~ts; regenerate the key "
-                  "or configure a suite on curve ~ts",
-                  [Path, noisegate_curves:token(KeyCurve),
-                   noisegate_curves:token(SuiteCurve),
-                   noisegate_curves:token(KeyCurve)]);
+                  "or configure a suite on key type ~ts",
+                  [Path, noisegate_key_type:token(KeyKeyType),
+                   noisegate_key_type:token(SuiteKeyType),
+                   noisegate_key_type:token(KeyKeyType)]);
 format_reason({mkdir_failed, Reason, Dir}) ->
     io_lib:format("cannot create directory ~ts: ~ts", [Dir, file:format_error(Reason)]);
 format_reason({write_failed, Reason, Path}) ->

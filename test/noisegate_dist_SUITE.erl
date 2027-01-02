@@ -6,7 +6,8 @@
 -export([all/0, init_per_suite/1, end_per_suite/1,
          init_per_testcase/2, end_per_testcase/2]).
 -export([distribution_roundtrip/1, large_transfer_and_full_duplex/1,
-         unauthorized_and_name_binding/1, supported_suites/1, rekey/1,
+         unauthorized_and_name_binding/1, supported_suites/1,
+         hybrid_distribution_roundtrip/1, rekey/1,
          idle_disconnect_reconnect_and_revocation/1, max_pending/1,
          wrong_distribution_protocol/1, logs_do_not_contain_secret_key/1,
          config_restart/1, isolated_settings/1, live_settings/1,
@@ -21,7 +22,8 @@
 
 all() ->
     [distribution_roundtrip, large_transfer_and_full_duplex,
-     unauthorized_and_name_binding, supported_suites, rekey,
+     unauthorized_and_name_binding, supported_suites,
+     hybrid_distribution_roundtrip, rekey,
      idle_disconnect_reconnect_and_revocation, max_pending,
      wrong_distribution_protocol, logs_do_not_contain_secret_key,
      config_restart, isolated_settings, live_settings,
@@ -39,22 +41,30 @@ end_per_suite(Config) ->
     ok.
 
 init_per_testcase(Case, Config) ->
+    init_per_testcase_1(Case, Config).
+
+init_per_testcase_1(Case, Config) ->
     Root = temp_dir("noisegate_dist_" ++ atom_to_list(Case)),
     InitiatorOpts = case Case of
+                        hybrid_distribution_roundtrip ->
+                            [{"suite", "aesgcm_sha512_448_mlkem1024"}];
                         rekey -> [{"rekey_after", "frames:50"}];
                         isolated_settings ->
-                            [{"suite", "chachapoly_blake2b_448"},
+                            [{"suite", "chachapoly_blake2b_448_mlkem1024"},
                              {"accept_suites",
-                              "chachapoly_blake2b,aesgcm_sha512,aesgcm_blake2b"}];
+                              "chachapoly_blake2b,aesgcm_sha512"}];
                         _ -> []
                     end,
     ResponderOpts = case Case of
+                        hybrid_distribution_roundtrip ->
+                            [{"suite", "aesgcm_sha512_448_mlkem1024"},
+                             {"accept_suites", "aesgcm_sha512"}];
                         max_pending -> [{"max_pending", "2"}];
                         rekey -> [{"rekey_after", "frames:50"}];
                         isolated_settings ->
-                            [{"suite", "aesgcm_blake2b_448"},
+                            [{"suite", "aesgcm_sha512_448_mlkem1024"},
                              {"accept_suites",
-                              "chachapoly_blake2b,aesgcm_sha512,aesgcm_blake2b"}];
+                              "chachapoly_blake2b,aesgcm_sha512"}];
                         _ -> []
                     end,
     {PeerA, NodeA, NameA, DirA, AuthA, KeyA} =
@@ -99,6 +109,12 @@ distribution_roundtrip(Config) ->
     ok.
 
 large_transfer_and_full_duplex(Config) ->
+    case small_vm() of
+        true -> {skip, small_vm};
+        false -> large_transfer_and_full_duplex_1(Config)
+    end.
+
+large_transfer_and_full_duplex_1(Config) ->
     PeerA = ?config(peer_a, Config),
     PeerB = ?config(peer_b, Config),
     NodeA = ?config(node_a, Config),
@@ -106,6 +122,8 @@ large_transfer_and_full_duplex(Config) ->
     ?assertEqual(pong, peer:call(PeerA, net_adm, ping, [NodeB])),
     setup_echo(PeerA),
     setup_echo(PeerB),
+    SmallSize = payload_size(5 * 1024 * 1024),
+    BigSize = payload_size(50 * 1024 * 1024),
     lists:foreach(
       fun(Size) ->
               Ref = make_ref(),
@@ -115,12 +133,12 @@ large_transfer_and_full_duplex(Config) ->
               Expected = await_result(PeerA, {expected, Ref}, 60000),
               ?assertEqual({Size, Expected},
                            await_result(PeerA, {result, Ref}, 60000))
-      end, [5 * 1024 * 1024]),
+      end, [SmallSize]),
     BigRef = make_ref(),
     Start = erlang:monotonic_time(millisecond),
     _ = peer:call(PeerA, erlang, spawn,
                   [?MODULE, echo_sender_generated,
-                   [{noisegate_echo, NodeB}, BigRef, 50 * 1024 * 1024]]),
+                   [{noisegate_echo, NodeB}, BigRef, BigSize]]),
     SmallRef = make_ref(),
     Small = <<"reverse-direction-during-large-transfer">>,
     _ = peer:call(PeerB, erlang, spawn,
@@ -128,10 +146,11 @@ large_transfer_and_full_duplex(Config) ->
     ?assertEqual({byte_size(Small), crypto:hash(sha256, Small)},
                  await_result(PeerB, {result, SmallRef}, 30000)),
     BigHash = await_result(PeerA, {expected, BigRef}, 120000),
-    ?assertEqual({50 * 1024 * 1024, BigHash},
+    ?assertEqual({BigSize, BigHash},
                  await_result(PeerA, {result, BigRef}, 120000)),
-    ct:pal("50 MB full-duplex transfer and small reverse message latency: ~p ms",
-           [erlang:monotonic_time(millisecond) - Start]),
+    ct:pal("~p MB full-duplex transfer and small reverse message latency: ~p ms",
+           [BigSize div (1024 * 1024),
+            erlang:monotonic_time(millisecond) - Start]),
     ok.
 
 unauthorized_and_name_binding(Config) ->
@@ -145,16 +164,16 @@ unauthorized_and_name_binding(Config) ->
         noisegate_keys:add_peer(NameC, noisegate_keys:public(KeyC),
                               #{authorized_dirs => ?config(auth_a, Config),
                                 node_name => ?config(name_a, Config),
-                                curve => noisegate_keys:curve(KeyC)}),
+                                key_type => noisegate_keys:key_type(KeyC)}),
     ?assertEqual(pang, peer:call(PeerA, net_adm, ping, [NodeC])),
     ?assert(log_contains(PeerC, "Add to the authorized directory")),
-    ?assert(log_contains(PeerA, "probably not authorized there")),
+    ?assert(log_contains(PeerA, "connection failed")),
     ok = file:delete(TempAuthorization),
     {ok, _} = noisegate_keys:add_peer(?config(name_a, Config),
                                     noisegate_keys:public(?config(key_a, Config)),
                                     #{authorized_dirs => AuthC,
                                       node_name => NameC,
-                                      curve => noisegate_keys:curve(
+                                      key_type => noisegate_keys:key_type(
                                                 ?config(key_a, Config))}),
     ?assertEqual(pang, peer:call(PeerC, net_adm, ping, [NodeA])),
     ?assert(log_contains(PeerA, "Add to the authorized directory")),
@@ -168,7 +187,7 @@ unauthorized_and_name_binding(Config) ->
     {ok, _} = noisegate_keys:add_peer(WrongName, noisegate_keys:public(KeyA),
                                     #{authorized_dirs => AuthB,
                                       node_name => ?config(name_b, Config),
-                                      curve => noisegate_keys:curve(KeyA)}),
+                                      key_type => noisegate_keys:key_type(KeyA)}),
     ?assertEqual(pang, peer:call(PeerA, net_adm, ping,
                                  [?config(node_b, Config)])),
     ?assert(log_contains(PeerB, "peer authorization failed")),
@@ -176,28 +195,46 @@ unauthorized_and_name_binding(Config) ->
 
 supported_suites(Config) ->
     Root = ?config(case_root, Config),
-    %% The suites on the default curve (448); `aesgcm_sha256' exists only
-    %% for 25519 and cannot be a node suite here.
-    Suites = ["chachapoly_blake2b_448", "aesgcm_sha512_448",
-              "aesgcm_blake2b_448"],
+    %% The suites on the default key type (25519+MLKEM768).
+    Suites = ["chachapoly_blake2s_25519_mlkem768", "aesgcm_sha256_25519_mlkem768"],
     lists:foreach(
       fun(Suite) ->
               Pair = start_pair(Root, "suite_" ++ Suite,
                                 [{"suite", Suite}],
                                 [{"accept_suites",
-                                  "chachapoly_blake2b,aesgcm_sha512,aesgcm_blake2b"}]),
+                                  "chachapoly_blake2s,aesgcm_sha256"}]),
               {PeerA, _NodeA, _PeerB, NodeB} = Pair,
               ?assertEqual(pong, peer:call(PeerA, net_adm, ping, [NodeB])),
               stop_pair(Pair)
       end, Suites),
     DefaultOnly = start_pair(Root, "suite_reject",
-                             [{"suite", "aesgcm_blake2b_448"}], []),
+                             [{"suite", "chachapoly_blake2s_25519_mlkem768"}], []),
     {PeerA1, _NodeA1, _PeerB1, NodeB1} = DefaultOnly,
     ?assertEqual(pang, peer:call(PeerA1, net_adm, ping, [NodeB1])),
     stop_pair(DefaultOnly),
     ok.
 
+hybrid_distribution_roundtrip(Config) ->
+    PeerA = ?config(peer_a, Config),
+    PeerB = ?config(peer_b, Config),
+    NodeB = ?config(node_b, Config),
+    Suite = aesgcm_sha512_448_mlkem1024,
+    {ok, Suite} = peer:call(PeerA, noisegate_dist_config, get, [suite]),
+    {ok, Suite} = peer:call(PeerB, noisegate_dist_config, get, [suite]),
+    ?assertEqual(pong, peer:call(PeerA, net_adm, ping, [NodeB])),
+    ?assertEqual(<<"hybrid-roundtrip">>,
+                 peer:call(PeerA, rpc, call,
+                           [NodeB, erlang, list_to_binary,
+                            ["hybrid-roundtrip"]])),
+    ok.
+
 rekey(Config) ->
+    case small_vm() of
+        true -> {skip, small_vm};
+        false -> rekey_1(Config)
+    end.
+
+rekey_1(Config) ->
     PeerA = ?config(peer_a, Config),
     PeerB = ?config(peer_b, Config),
     NodeB = ?config(node_b, Config),
@@ -205,13 +242,15 @@ rekey(Config) ->
     setup_echo(PeerA),
     setup_echo(PeerB),
     Ref = make_ref(),
+    Count = msg_count(10000),
+    LargeSize = payload_size(20 * 1024 * 1024),
     _ = peer:call(PeerA, erlang, spawn,
                   [?MODULE, send_many,
-                   [{noisegate_echo, NodeB}, Ref, 10000, 20 * 1024 * 1024]]),
+                   [{noisegate_echo, NodeB}, Ref, Count, LargeSize]]),
     ?assertEqual(ok, await_result(PeerB, {batch, Ref}, 120000)),
-    ?assertEqual(4, await_result(PeerB, {batch, Ref, 10000}, 120000)),
+    ?assertEqual(4, await_result(PeerB, {batch, Ref, Count}, 120000)),
     LargeHash = await_result(PeerA, {expected, Ref}, 120000),
-    ?assertEqual({20 * 1024 * 1024, LargeHash},
+    ?assertEqual({LargeSize, LargeHash},
                  await_result(PeerB, {large, Ref}, 120000)),
     ok.
 
@@ -246,7 +285,7 @@ idle_disconnect_reconnect_and_revocation(Config) ->
                                     noisegate_keys:public(?config(key_b, Config)),
                                     #{authorized_dirs => ?config(auth_a, Config),
                                       node_name => ?config(name_a, Config),
-                                      curve => noisegate_keys:curve(
+                                      key_type => noisegate_keys:key_type(
                                                 ?config(key_b, Config))}),
     ?assertEqual(pong, peer:call(PeerB, net_adm, ping, [NodeA])),
     ok.
@@ -369,8 +408,8 @@ isolated_settings(Config) ->
     ?assertMatch({ok, _}, peer:call(PeerA, noisegate_dist_config, key_info, [])),
     ?assertEqual({error, not_ready},
                  peer:call(PeerA, noisegate_dist_config, get, [settings])),
-    ?assertEqual(chachapoly_blake2b_448, SuiteA),
-    ?assertEqual(aesgcm_blake2b_448, SuiteB),
+    ?assertEqual(chachapoly_blake2b_448_mlkem1024, SuiteA),
+    ?assertEqual(aesgcm_sha512_448_mlkem1024, SuiteB),
     ?assertNotEqual(DirA, DirB),
     ?assertEqual(pong, peer:call(PeerA, net_adm, ping, [NodeB], 30000)),
     ?assertEqual(pong, peer:call(PeerB, net_adm, ping, [NodeA], 30000)),
@@ -443,9 +482,9 @@ optfile_cli_precedence_start(Config) ->
     Dir = filename:join(Root, "cli_precedence_dir"),
     ok = filelib:ensure_dir(filename:join(Dir, "marker")),
     CliOptfile = write_optfile(Root, "cli_precedence_cli",
-                               [{dir, Dir}, {suite, aesgcm_blake2b}]),
+                               [{dir, Dir}, {suite, aesgcm_sha256_25519_mlkem768}]),
     EnvOptfile = write_optfile(Root, "cli_precedence_env",
-                               [{dir, Dir}, {suite, aesgcm_sha256}]),
+                               [{dir, Dir}, {suite, chachapoly_blake2s_25519_mlkem768}]),
     Previous = os:getenv("NOISEGATE_OPTFILE"),
     true = os:putenv("NOISEGATE_OPTFILE", EnvOptfile),
     try
@@ -455,7 +494,7 @@ optfile_cli_precedence_start(Config) ->
                               "-eval", "noisegate_dist_SUITE:print_startup_suite()."]),
         ?assertEqual(0, Status),
         ?assertNotEqual(nomatch,
-                        binary:match(Output, <<"STARTUP_SUITE=aesgcm_blake2b">>))
+                        binary:match(Output, <<"STARTUP_SUITE=aesgcm_sha256_25519_mlkem768">>))
     after
         case Previous of
             false -> os:unsetenv("NOISEGATE_OPTFILE");
@@ -494,9 +533,14 @@ start_noisegate_with_args(_Root, Suffix, ExtraArgs) ->
     Name = list_to_atom("noisegate_start_" ++ Suffix ++ "_" ++
                         integer_to_list(erlang:unique_integer([positive]))),
     Erl = os:find_executable("erl"),
-    Args = ["-noshell", "-noinput", "+S", "2:2", "-proto_dist", "noisegate",
+    MemArgs = case small_vm() of
+                  true -> ["+Mscs", "small", "+P", "1024", "+Q", "1024",
+                           "-env", "ERL_MAX_ETS_TABLES", "256"];
+                  false -> []
+              end,
+    Args = ["-noshell", "-noinput", "+S", schedulers(), "-proto_dist", "noisegate",
             "-name", atom_to_list(Name) ++ "@127.0.0.1"] ++
-        ExtraArgs ++ ["-pa" | code:get_path()],
+        MemArgs ++ ExtraArgs ++ ["-pa" | code:get_path()],
     Port = open_port({spawn_executable, Erl},
                      [binary, exit_status, stderr_to_stdout, {args, Args}]),
     collect_startup_output(Port, <<>>).
@@ -561,6 +605,31 @@ noisegate_key(Key) when is_tuple(Key), tuple_size(Key) > 0 ->
     noisegate_key(element(1, Key));
 noisegate_key(_) ->
     false.
+
+%%% Small VM support: set NOISEGATE_DIST_SMALL_VM=1 to reduce resource usage.
+%%% Caps payload sizes, reduces message counts, skips heavy tests, and uses
+%%% a single scheduler.
+
+small_vm() ->
+    os:getenv("NOISEGATE_DIST_SMALL_VM") =:= "1".
+
+payload_size(FullSize) ->
+    case small_vm() of
+        true -> min(FullSize, 1024 * 1024);
+        false -> FullSize
+    end.
+
+msg_count(FullCount) ->
+    case small_vm() of
+        true -> min(FullCount, 100);
+        false -> FullCount
+    end.
+
+schedulers() ->
+    case small_vm() of
+        true -> "1:1";
+        false -> "2:2"
+    end.
 
 setup_echo(Peer) ->
     Pid = peer:call(Peer, erlang, spawn, [?MODULE, echo_loop, []]),
@@ -714,35 +783,58 @@ start_node(Root, Suffix, ExtraSettings) ->
     Dir = filename:join(Root, atom_to_list(Name)),
     AuthDir = filename:join(Dir, "authorized.d"),
     ok = filelib:ensure_dir(filename:join(AuthDir, "marker")),
+    KeyType = configured_key_type(ExtraSettings),
     {ok, Keys} = noisegate_keys:load_or_generate(
-                   NodeName, #{dir => Dir, generate => true}),
+                   NodeName, #{dir => Dir, generate => true, key_type => KeyType}),
     Pa = code:get_path(),
     Optfile = write_optfile(Root, Name,
                             [{dir, Dir}, {authorized_dirs, [AuthDir]},
                              {generate, false} | ExtraSettings]),
-    Args = ["+S", "2:2",
+    MemArgs = case small_vm() of
+                  true -> ["+Mscs", "small", "+P", "1024", "+Q", "1024",
+                           "-env", "ERL_MAX_ETS_TABLES", "256"];
+                  false -> []
+              end,
+    Args = ["+S", schedulers(),
             "+SDio", "1",
             "+SDcpu", "1:1",
             "-proto_dist", "noisegate",
             "-noisegate_optfile", Optfile,
             "-kernel", "net_ticktime", "8",
             "inet_dist_use_interface", "{127,0,0,1}"] ++
-        ["-pa" | Pa],
+        MemArgs ++ ["-pa" | Pa],
     {ok, Peer, Node} = peer:start_link(
                          #{name => Name, host => "127.0.0.1",
                            longnames => true,
                            connection => standard_io, args => Args}),
     {Peer, Node, NodeName, Dir, AuthDir, Keys}.
 
+configured_key_type(ExtraSettings) ->
+    case proplists:get_value("suite", ExtraSettings) of
+        undefined ->
+            {hybrid, dh25519, mlkem768};
+        SuiteName ->
+            case [Suite || Suite <- noisegate_protocol:known_suites(),
+                           atom_to_list(Suite) =:= SuiteName] of
+                [Suite] -> noisegate_protocol:suite_key_type(Suite);
+                [] -> ct:fail({unknown_suite, SuiteName})
+            end
+    end.
+
 start_plain_node(Root) ->
     Name = list_to_atom("noisegate_plain_" ++
                         integer_to_list(erlang:unique_integer([positive]))),
-    Args = ["+S", "2:2",
+    MemArgs = case small_vm() of
+                  true -> ["+Mscs", "small", "+P", "1024", "+Q", "1024",
+                           "-env", "ERL_MAX_ETS_TABLES", "256"];
+                  false -> []
+              end,
+    Args = ["+S", schedulers(),
             "+SDio", "1",
             "+SDcpu", "1:1",
             "-proto_dist", "inet_tcp",
-            "-kernel", "net_ticktime", "8",
-            "-pa" | code:get_path()],
+            "-kernel", "net_ticktime", "8"] ++
+        MemArgs ++ ["-pa" | code:get_path()],
     {ok, Peer, Node} = peer:start_link(
                          #{name => Name, host => "127.0.0.1",
                            longnames => true,
@@ -754,7 +846,7 @@ authorize(Name, Keys, AuthDir) ->
     {ok, Path} = noisegate_keys:add_peer(Name, noisegate_keys:public(Keys),
                                        #{authorized_dirs => AuthDir,
                                          node_name => Name,
-                                         curve => noisegate_keys:curve(Keys)}),
+                                         key_type => noisegate_keys:key_type(Keys)}),
     Path.
 
 install_log_capture(Peer) ->

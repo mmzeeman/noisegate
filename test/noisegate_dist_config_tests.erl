@@ -15,12 +15,16 @@ connection_settings_from_ets_test() ->
                    {receiver_policy, receiver}, {handshake_timeout_ms, 5000},
                    {max_pending, 64}, {suite, aesgcm_sha512},
                    {accept_suites, [aesgcm_sha512]}, {limit_handle, handle},
+                   {clock_skew_ms, 120000}, {replay_cache_max, 10000},
+                   {replay_handle, replay_handle},
                    {dir, "/keys"}],
         true = ets:insert(noisegate_dist_config, Entries),
         HsOpts = #{node_name => NodeName, own_name => NodeName,
                    send_timeout_ms => 30000, handshake_timeout_ms => 5000,
                    max_pending => 64, suite => aesgcm_sha512,
                    accept_suites => [aesgcm_sha512], limit_handle => handle,
+                   clock_skew_ms => 120000, replay_cache_max => 10000,
+                   replay_handle => replay_handle,
                    dir => "/keys"},
         Expected = #{node_name => NodeName,
                      fingerprint => "fingerprint", send_timeout_ms => 30000,
@@ -45,7 +49,7 @@ connection_settings_from_ets_test() ->
           end, [node_name, own_name, fingerprint,
                 send_timeout_ms, sender_policy, receiver_policy,
                 handshake_timeout_ms, max_pending, suite, accept_suites,
-                limit_handle])
+                limit_handle, clock_skew_ms, replay_cache_max, replay_handle])
     after
         ets:delete(noisegate_dist_config)
     end,

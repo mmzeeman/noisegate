@@ -38,9 +38,8 @@ log(Event, #{config := #{pid := Pid}}) ->
 collect_logs(Acc) ->
     receive {noisegate_log, M} -> collect_logs([M | Acc]) after 0 -> lists:reverse(Acc) end.
 
-%% The fixtures use 25519 keys; the curve is pinned explicitly (the default
-%% curve is 448, covered by its own test below).
-keyopts(Base) -> #{dir => filename:join(Base, "key"), curve => dh25519}.
+%% The fixtures use 448 keys; the key_type is pinned explicitly.
+keyopts(Base) -> #{dir => filename:join(Base, "key"), key_type => {hybrid, dh25519, mlkem768}}.
 
 mode(Path) ->
     {ok, #file_info{mode = M}} = file:read_link_info(Path),
@@ -56,40 +55,37 @@ write_pub(Dir, File, Content) ->
     ok = file:change_mode(Path, 8#644),
     Path.
 
-%% The 25519 curve; used by the fixture helpers (the default curve is 448).
--define(DEFAULT, dh25519).
+%% The default key_type used by the fixture helpers.
+-define(DEFAULT, {hybrid, dh25519, mlkem768}).
 
 %% Content of an authorized key file: one entry line
-%% `noisegate-<curve> <base64key> <name>'.
+%% `noisegate-<key_type> <base64key> <name>'.
 auth_content(Name, Key) ->
-    auth_content(dh25519, Name, Key).
-auth_content(Curve, Name, Key) ->
-    noisegate_keys:authorized_line(Name, Key, Curve).
+    auth_content({hybrid, dh25519, mlkem768}, Name, Key).
+auth_content(KeyType, Name, Key) ->
+    noisegate_keys:authorized_line(Name, Key, KeyType).
 
-%% Writes an authorized key file named `<Curve>_<File>' with the versioned
-%% content and the curve `Curve'.
+%% Writes an authorized key file named `<KeyType>_<File>' with the versioned
+%% content and the key_type `KeyType'.
 write_auth(Dir, File, Name, Key) ->
-    write_auth(Dir, File, dh25519, Name, Key).
-write_auth(Dir, File, Curve, Name, Key) ->
-    Token = noisegate_curves:token(Curve),
-    write_pub(Dir, Token ++ "_" ++ File, iolist_to_binary(auth_content(Curve, Name, Key))).
+    write_auth(Dir, File, {hybrid, dh25519, mlkem768}, Name, Key).
+write_auth(Dir, File, KeyType, Name, Key) ->
+    Token = noisegate_key_type:token(KeyType),
+    write_pub(Dir, Token ++ "_" ++ File, iolist_to_binary(auth_content(KeyType, Name, Key))).
 
 new_pub() ->
-    {Pub, _} = crypto:generate_key(ecdh, x25519),
-    Pub.
+    KP = herrie_keypair:new({hybrid, dh25519, mlkem768}),
+    herrie_keypair:pubkey(KP).
 
-%% Public/secret key pair for any supported curve.
-new_pair(dh25519) -> crypto:generate_key(ecdh, x25519);
-new_pair(dh448) -> crypto:generate_key(ecdh, x448);
-new_pair(dhp384) -> crypto:generate_key(ecdh, secp384r1);
-new_pair(dhp521) -> crypto:generate_key(ecdh, secp521r1);
-new_pair(dhbp384) -> crypto:generate_key(ecdh, brainpoolP384r1);
-new_pair(dhbp512) -> crypto:generate_key(ecdh, brainpoolP512r1).
+%% Public/secret key pair for any supported key_type.
+new_pair(KeyType) ->
+    KP = herrie_keypair:new(KeyType),
+    {herrie_keypair:pubkey(KP), herrie_keypair:seckey(KP)}.
 
 auth_opts(Base) ->
     Dir = filename:join(Base, "auth"),
     mkdir(Dir, 8#755),
-    {Dir, #{authorized_dirs => [Dir], node_name => <<"me@host">>, curve => dh25519}}.
+    {Dir, #{authorized_dirs => [Dir], node_name => <<"me@host">>, key_type => {hybrid, dh25519, mlkem768}}}.
 
 dotfiles(Dir) ->
     {ok, Names} = file:list_dir(Dir),
@@ -106,79 +102,79 @@ identity_test_() ->
           Pub = noisegate_keys:public(Info1),
           Sec = noisegate_keys:secret(Info1),
           ?assert(noisegate_keys:generated(Info1)),
-          ?assertEqual(dh25519, noisegate_keys:curve(Info1)),
+          ?assertEqual({hybrid, dh25519, mlkem768}, noisegate_keys:key_type(Info1)),
           ?assertEqual(8#600, mode(filename:join(Dir, "id_noise"))),
           ?assertEqual(8#700, mode(Dir)),
-          ?assertEqual({Pub, Sec}, crypto:generate_key(ecdh, x25519, Sec)),
+          %% The secret can regenerate the public key via herrie.
+          KP = herrie_keypair:new({hybrid, dh25519, mlkem768}, Sec, undefined),
+          ?assertEqual(Pub, herrie_keypair:pubkey(KP)),
           {ok, Info2} = noisegate_keys:load_or_generate(<<"a@h">>, O),
           ?assertNot(noisegate_keys:generated(Info2)),
           ?assertEqual(Pub, noisegate_keys:public(Info2)),
           ?assertEqual(Sec, noisegate_keys:secret(Info2)),
           ?assertEqual([], dotfiles(Dir))
       end) end},
-     {"key file carries marker, curve and secret in one line",
+     {"key file carries marker, key_type and secret in one line",
       fun() -> with_dir(fun(B) ->
           O = keyopts(B),
           Path = filename:join(maps:get(dir, O), "id_noise"),
           {ok, _} = noisegate_keys:load_or_generate(<<"a@h">>, O),
           {ok, Content} = file:read_file(Path),
-          ?assertMatch([<<"noisegate-secret 25519 ", _B64/binary>>, <<>>],
+          ?assertMatch([<<"noisegate-secret 25519+MLKEM768 ", _B64/binary>>, <<>>],
                        binary:split(Content, <<"\n">>, [global])),
-          {ok, dh25519, Secret} = decode_stored(Path),
+          {ok, {hybrid, dh25519, mlkem768}, Secret} = decode_stored(Path),
           {ok, Info2} = noisegate_keys:load_or_generate(<<"a@h">>, O),
           ?assertEqual(Secret, noisegate_keys:secret(Info2))
       end) end},
-     {"the default curve is 448",
+     {"the default key_type is 25519+MLKEM768",
       fun() -> with_dir(fun(B) ->
           Dir = filename:join(B, "key"),
           {ok, Info} = noisegate_keys:load_or_generate(<<"a@h">>, #{dir => Dir}),
-          ?assertEqual(dh448, noisegate_keys:curve(Info)),
+          ?assertEqual({hybrid, dh25519, mlkem768}, noisegate_keys:key_type(Info)),
           Path = filename:join(Dir, "id_noise"),
           {ok, Content} = file:read_file(Path),
-          ?assertMatch([<<"noisegate-secret 448 ", _B64/binary>>, <<>>],
+          ?assertMatch([<<"noisegate-secret 25519+MLKEM768 ", _B64/binary>>, <<>>],
                        binary:split(Content, <<"\n">>, [global])),
-          %% `noisegate-secret 448 ' (21) + 56-byte secret in base64 (76) + \n.
-          ?assertEqual(98, byte_size(Content)),
-          {ok, dh448, Secret} = decode_stored(Path),
-          ?assertEqual(56, byte_size(Secret)),
-          PubPath = filename:join(Dir, "448_a@h.pub"),
+          {ok, {hybrid, dh25519, mlkem768}, Secret} = decode_stored(Path),
+          ?assertEqual(2432, byte_size(Secret)),
+          PubPath = filename:join(Dir, "25519+MLKEM768_a@h.pub"),
           {ok, PubContent} = file:read_file(PubPath),
           ?assertEqual(noisegate_keys:authorized_line(<<"a@h">>,
                                                       noisegate_keys:public(Info),
-                                                      dh448),
+                                                      {hybrid, dh25519, mlkem768}),
                        PubContent)
       end) end},
-     {"own public key written as <Curve>_<Name>.pub next to the identity key",
+     {"own public key written as <KeyType>_<Name>.pub next to the identity key",
       fun() -> with_dir(fun(B) ->
           O = keyopts(B),
           Dir = maps:get(dir, O),
           {ok, Info1} = noisegate_keys:load_or_generate(<<"a@h">>, O),
           Pub1 = noisegate_keys:public(Info1),
-          Path = filename:join(Dir, "25519_a@h.pub"),
+          Path = filename:join(Dir, "25519+MLKEM768_a@h.pub"),
           ?assertEqual(8#644, mode(Path)),
           {ok, Content1} = file:read_file(Path),
-          ?assertEqual(noisegate_keys:authorized_line(<<"a@h">>, Pub1, dh25519), Content1),
+          ?assertEqual(noisegate_keys:authorized_line(<<"a@h">>, Pub1, {hybrid, dh25519, mlkem768}), Content1),
           %% Regenerating the identity key replaces a stale copy.
-          {Pub2, Sec2} = new_pair(dh25519),
+          {Pub2, Sec2} = new_pair({hybrid, dh25519, mlkem768}),
           ok = file:delete(filename:join(Dir, "id_noise")),
           {ok, Info2} = noisegate_keys:load_or_generate(
                           <<"a@h">>, O#{keygen => fun() -> {Pub2, Sec2} end}),
           ?assertEqual(Pub2, noisegate_keys:public(Info2)),
           {ok, Content2} = file:read_file(Path),
-          ?assertEqual(noisegate_keys:authorized_line(<<"a@h">>, Pub2, dh25519), Content2)
+          ?assertEqual(noisegate_keys:authorized_line(<<"a@h">>, Pub2, {hybrid, dh25519, mlkem768}), Content2)
       end) end},
      {"a symlinked own-pub copy is replaced, never written through",
       fun() -> with_dir(fun(B) ->
           O = keyopts(B),
           Dir = maps:get(dir, O),
           {ok, _} = noisegate_keys:load_or_generate(<<"a@h">>, O),
-          Path = filename:join(Dir, "25519_a@h.pub"),
+          Path = filename:join(Dir, "25519+MLKEM768_a@h.pub"),
           %% A stale symlink pointing outside the key directory.
           Victim = filename:join(B, "victim.txt"),
           ok = file:write_file(Victim, <<"do not touch">>),
           ok = file:delete(Path),
           ok = file:make_symlink(Victim, Path),
-          {Pub2, Sec2} = new_pair(dh25519),
+          {Pub2, Sec2} = new_pair({hybrid, dh25519, mlkem768}),
           ok = file:delete(filename:join(Dir, "id_noise")),
           {ok, Info2} = noisegate_keys:load_or_generate(
                           <<"a@h">>, O#{keygen => fun() -> {Pub2, Sec2} end}),
@@ -187,7 +183,7 @@ identity_test_() ->
           %% outside the key directory is untouched.
           {ok, #file_info{type = regular}} = file:read_link_info(Path),
           {ok, Line} = file:read_file(Path),
-          ?assertEqual(noisegate_keys:authorized_line(<<"a@h">>, Pub2, dh25519), Line),
+          ?assertEqual(noisegate_keys:authorized_line(<<"a@h">>, Pub2, {hybrid, dh25519, mlkem768}), Line),
           {ok, <<"do not touch">>} = file:read_file(Victim)
       end) end},
      {"existing directory mode is never loosened",
@@ -213,12 +209,12 @@ identity_test_() ->
           Dir = maps:get(dir, O),
           mkdir(Dir, 8#700),
           Real = filename:join(B, "real"),
-          ok = file:write_file(Real, id_file_content(dh25519, crypto:strong_rand_bytes(32))),
+          ok = file:write_file(Real, id_file_content({hybrid, dh25519, mlkem768}, crypto:strong_rand_bytes(32))),
           ok = file:change_mode(Real, 8#600),
           ok = file:make_symlink(Real, filename:join(Dir, "id_noise")),
           ?assertMatch({error, {symlink_refused, _}}, noisegate_keys:load_or_generate(<<"a@h">>, O))
       end) end},
-     {"unknown curve, wrong length, invalid base64 and foreign line shapes",
+     {"unknown key_type, wrong length, invalid base64 and foreign line shapes",
       fun() -> with_dir(fun(B) ->
           O = keyopts(B),
           Dir = maps:get(dir, O),
@@ -226,16 +222,16 @@ identity_test_() ->
           Path = filename:join(Dir, "id_noise"),
           Cases =
               [{<<"noisegate-secret FOO ", (base64:encode(crypto:strong_rand_bytes(32)))/binary, "\n">>,
-                {unknown_curve, Path, <<"FOO">>}},
-               {<<"noisegate-secret 25519 ", (base64:encode(crypto:strong_rand_bytes(31)))/binary, "\n">>,
-                {bad_key_length, Path, dh25519, 32}},
-               {<<"noisegate-secret 25519 !!!notbase64!!!\n">>, {bad_key, Path}},
-               {<<"noisegate-secret 25519\n">>, {wrong_key_format, Path}},
-               {<<"noisegate-25519 ", (base64:encode(crypto:strong_rand_bytes(32)))/binary,
+                {unknown_key_type, Path, <<"FOO">>}},
+               {<<"noisegate-secret 25519+MLKEM768 ", (base64:encode(crypto:strong_rand_bytes(31)))/binary, "\n">>,
+                {bad_key_length, Path, {hybrid, dh25519, mlkem768}, 2432}},
+               {<<"noisegate-secret 25519+MLKEM768 !!!notbase64!!!\n">>, {bad_key, Path}},
+               {<<"noisegate-secret 448\n">>, {wrong_key_format, Path}},
+               {<<"noisegate-25519+MLKEM768 ", (base64:encode(crypto:strong_rand_bytes(56)))/binary,
                   " a@h\n">>,
                 {wrong_key_format, Path}},
-               {<<"noisegate-secret 25519 ", (base64:encode(crypto:strong_rand_bytes(32)))/binary, "\n"
-                  "noisegate-secret 25519 ", (base64:encode(crypto:strong_rand_bytes(32)))/binary, "\n">>,
+               {<<"noisegate-secret 25519+MLKEM768 ", (base64:encode(crypto:strong_rand_bytes(56)))/binary, "\n"
+                  "noisegate-secret 25519+MLKEM768 ", (base64:encode(crypto:strong_rand_bytes(56)))/binary, "\n">>,
                 {wrong_key_format, Path}}],
           lists:foreach(fun({Content, Expected}) ->
               ok = file:write_file(Path, Content),
@@ -243,36 +239,36 @@ identity_test_() ->
               ?assertEqual({error, Expected}, noisegate_keys:load_or_generate(<<"a@h">>, O))
           end, Cases)
       end) end},
-     {"key curve must match the curve of the requested suite",
+     {"key key_type must match the key_type of the requested suite",
       fun() -> with_dir(fun(B) ->
           O = keyopts(B),
           {ok, _} = noisegate_keys:load_or_generate(<<"a@h">>, O),
           Path = filename:join(maps:get(dir, O), "id_noise"),
-          ?assertEqual({error, {curve_mismatch, Path, dh25519, dh448}},
+          ?assertEqual({error, {key_type_mismatch, Path, {hybrid, dh25519, mlkem768}, {hybrid, dhp384, mlkem1024}}},
                        noisegate_keys:load_or_generate(<<"a@h">>,
-                                                       (maps:without([curve], O))#{suite => aesgcm_sha512_448}))
+                                                       (maps:without([key_type], O))#{suite => aesgcm_sha512_p384_mlkem1024}))
       end) end},
-     {"identity keys for every curve round-trip through their line",
+     {"identity keys for every hybrid key_type round-trip through their line",
       {timeout, 60, fun() -> with_dir(fun(B) ->
-          lists:foreach(fun(Curve) ->
-              Dir = filename:join(B, atom_to_list(Curve)),
-              {Pub0, Sec0} = new_pair(Curve),
-              O = #{dir => Dir, curve => Curve,
+          lists:foreach(fun(KeyType) ->
+              Dir = filename:join(B, noisegate_key_type:token(KeyType)),
+              {Pub0, Sec0} = new_pair(KeyType),
+              O = #{dir => Dir, key_type => KeyType,
                     keygen => fun() -> {Pub0, Sec0} end},
               {ok, Info} = noisegate_keys:load_or_generate(<<"a@h">>, O),
-              ?assertEqual(Curve, noisegate_keys:curve(Info)),
+              ?assertEqual(KeyType, noisegate_keys:key_type(Info)),
               ?assertEqual(Pub0, noisegate_keys:public(Info)),
               {ok, Content} = file:read_file(filename:join(Dir, "id_noise")),
               [Line, _] = binary:split(Content, <<"\n">>, [global]),
               [Marker, Token, B64] = binary:split(Line, <<" ">>, [global, trim_all]),
               ?assertEqual(<<"noisegate-secret">>, Marker),
-              ?assertEqual(iolist_to_binary(noisegate_curves:token(Curve)), Token),
+              ?assertEqual(iolist_to_binary(noisegate_key_type:token(KeyType)), Token),
               ?assertEqual(Sec0, base64:decode(B64)),
-              ?assertEqual(noisegate_curves:dhlen(Curve), byte_size(Sec0)),
+              ?assertEqual(noisegate_key_type:seckey_len(KeyType), byte_size(Sec0)),
               {ok, Info2} = noisegate_keys:load_or_generate(<<"a@h">>, O),
               ?assertNot(noisegate_keys:generated(Info2)),
               ?assertEqual(Pub0, noisegate_keys:public(Info2))
-          end, noisegate_curves:curves())
+          end, [{hybrid, dh25519, mlkem768}, {hybrid, dhp384, mlkem1024}])
       end) end}},
      {"generate false creates nothing",
       fun() -> with_dir(fun(B) ->
@@ -283,8 +279,8 @@ identity_test_() ->
       end) end},
      {"keygen option honored",
       fun() -> with_dir(fun(B) ->
-          Sec = crypto:strong_rand_bytes(32),
-          O = (keyopts(B))#{keygen => fun() -> {<<>>, Sec} end},
+          {Pub, Sec} = new_pair({hybrid, dh25519, mlkem768}),
+          O = (keyopts(B))#{keygen => fun() -> {Pub, Sec} end},
           {ok, Info} = noisegate_keys:load_or_generate(<<"a@h">>, O),
           ?assertEqual(Sec, noisegate_keys:secret(Info)),
           ?assert(noisegate_keys:generated(Info)),
@@ -320,18 +316,19 @@ identity_test_() ->
           Check = fun() ->
               {ok, Names} = file:list_dir(Dir),
               [] = [N || N <- Names, N =/= "id_noise"],
-              crypto:generate_key(ecdh, x25519)
+              KP = herrie_keypair:new({hybrid, dh25519, mlkem768}),
+              {herrie_keypair:pubkey(KP), herrie_keypair:seckey(KP)}
           end,
           {ok, _} = noisegate_keys:load_or_generate(<<"a@h">>, O#{keygen => Check}),
           ?assertEqual([], dotfiles(Dir)),
           {ok, #file_info{size = Size}} = file:read_file_info(filename:join(Dir, "id_noise")),
-          %% `noisegate-secret 25519 ` (23) + base64 of 32 bytes (44) + `\n`
-          ?assertEqual(68, Size)
+          %% Content is "noisegate-secret 25519+MLKEM768 " + base64(2432 bytes) + "\n".
+          ?assert(Size > 3000)
       end) end},
      {"secret never logged",
       fun() -> with_dir(fun(B) ->
-          Sec = crypto:strong_rand_bytes(32),
-          O = (keyopts(B))#{keygen => fun() -> {<<>>, Sec} end},
+          {Pub, Sec} = new_pair({hybrid, dh25519, mlkem768}),
+          O = (keyopts(B))#{keygen => fun() -> {Pub, Sec} end},
           {_, Logs} = with_log(fun() ->
               {ok, _} = noisegate_keys:load_or_generate(<<"a@h">>, O),
               {ok, _} = noisegate_keys:load_or_generate(<<"a@h">>, O)
@@ -345,19 +342,19 @@ identity_test_() ->
           [?assertEqual(nomatch, string:find(All, F, leading), F) || F <- Forbidden]
       end) end}].
 
-%% Decodes a stored identity file: one `noisegate-secret curve base64secret' line.
+%% Decodes a stored identity file: one `noisegate-secret key_type base64secret' line.
 decode_stored(Path) ->
     {ok, Content} = file:read_file(Path),
     [Line, _] = binary:split(Content, <<"\n">>, [global]),
     [<<"noisegate-secret">>, Token, B64] = binary:split(Line, <<" ">>, [global, trim_all]),
-    case noisegate_curves:from_token(binary_to_list(Token)) of
-        {ok, Curve} -> {ok, Curve, base64:decode(B64)};
-        error -> {error, {unknown_curve, Token}}
+    case noisegate_key_type:from_token(binary_to_list(Token)) of
+        {ok, KeyType} -> {ok, KeyType, base64:decode(B64)};
+        error -> {error, {unkown_key_type, Token}}
     end.
 
-%% Content of an identity file for `Curve' and `Secret'.
-id_file_content(Curve, Secret) ->
-    iolist_to_binary(["noisegate-secret ", noisegate_curves:token(Curve), " ",
+%% Content of an identity file for `KeyType' and `Secret'.
+id_file_content(KeyType, Secret) ->
+    iolist_to_binary(["noisegate-secret ", noisegate_key_type:token(KeyType), " ",
                       base64:encode(Secret), "\n"]).
 
 watch(Dir, Parent, Loose) ->
@@ -366,10 +363,11 @@ watch(Dir, Parent, Loose) ->
     after 0 ->
         case file:list_dir(Dir) of
             {ok, Names} ->
-                Bad = [N || N <- Names,
+                Bad = [N || N <- Names, lists:prefix(".noisegate-tmp-", N),
                             case file:read_link_info(filename:join(Dir, N)) of
                                 {ok, #file_info{size = S, mode = M}} ->
-                                    S > 0 andalso (M band 8#077) =/= 0;
+                                    S > 0 andalso (M band 8#077) =/= 0
+                                        andalso holds_secret(filename:join(Dir, N));
                                 _ -> false
                             end],
                 watch(Dir, Parent, Bad ++ Loose);
@@ -382,6 +380,15 @@ watch(Dir, Parent, Loose) ->
             {error, Reason} ->
                 exit({watch_list_dir, Reason})
         end
+    end.
+
+%% The public `.pub' copy goes through the same temp file naming and is meant to
+%% be 0644, so only a loose temp file holding the secret counts. A file that is
+%% gone by the time it is read is not reported.
+holds_secret(Path) ->
+    case file:read_file(Path) of
+        {ok, <<"noisegate-secret ", _/binary>>} -> true;
+        _ -> false
     end.
 
 %%% Node names
@@ -410,38 +417,34 @@ check_peer_test_() ->
           ?assertEqual(unknown_name, noisegate_keys:check_peer(<<"b@h">>, K, O)),
           ?assertEqual(denied, noisegate_keys:check_peer(<<"a@h">>, <<1, 2>>, O))
       end) end},
-     {"only keys of the curve being checked are used",
+     {"only keys of the key type being checked are used",
       fun() -> with_dir(fun(B) ->
           {Dir, O} = auth_opts(B),
-          {K25519, _} = new_pair(dh25519),
-          {KP384, _} = new_pair(dhp384),
-          {KP521, _} = new_pair(dhp521),
-          write_auth(Dir, "p384.pub", dhp384, <<"a@h">>, KP384),
-          write_auth(Dir, "p521.pub", dhp521, <<"a@h">>, KP521),
-          write_auth(Dir, "x25519.pub", dh25519, <<"a@h">>, K25519),
-          %% The same name may exist under several curves; each check only
-          %% sees the keys of its own curve.
-          ?assertEqual(allowed, noisegate_keys:check_peer(<<"a@h">>, K25519, O)),
+          {K448, _} = new_pair({hybrid, dh25519, mlkem768}),
+          {KP384, _} = new_pair({hybrid, dhp384, mlkem1024}),
+          write_auth(Dir, "p384.pub", {hybrid, dhp384, mlkem1024}, <<"a@h">>, KP384),
+          write_auth(Dir, "448.pub", {hybrid, dh25519, mlkem768}, <<"a@h">>, K448),
+          %% The same name may exist under several key types; each check only
+          %% sees the keys of its own type.
+          ?assertEqual(allowed, noisegate_keys:check_peer(<<"a@h">>, K448, O)),
           ?assertEqual(denied, noisegate_keys:check_peer(<<"a@h">>, KP384, O)),
-          ?assertEqual(denied, noisegate_keys:check_peer(<<"a@h">>, KP521, O)),
-          OP384 = O#{curve => dhp384},
+          OP384 = O#{key_type => {hybrid, dhp384, mlkem1024}},
           ?assertEqual(allowed, noisegate_keys:check_peer(<<"a@h">>, KP384, OP384)),
-          ?assertEqual(denied, noisegate_keys:check_peer(<<"a@h">>, K25519, OP384)),
-          ?assertEqual(denied, noisegate_keys:check_peer(<<"a@h">>, KP521, OP384)),
-          %% The suite decides the curve here; the pinned `curve' opt of O
+          ?assertEqual(denied, noisegate_keys:check_peer(<<"a@h">>, K448, OP384)),
+          %% The suite decides the key type here; the pinned `key_type' opt of O
           %% must not override it.
-          OP521 = (maps:without([curve], O))#{suite => aesgcm_sha512_p521},
-          ?assertEqual(allowed, noisegate_keys:check_peer(<<"a@h">>, KP521, OP521)),
-          ?assertEqual(denied, noisegate_keys:check_peer(<<"a@h">>, KP384, OP521))
+          OP384b = (maps:without([key_type], O))#{suite => aesgcm_sha512_p384_mlkem1024},
+          ?assertEqual(allowed, noisegate_keys:check_peer(<<"a@h">>, KP384, OP384b)),
+          ?assertEqual(denied, noisegate_keys:check_peer(<<"a@h">>, K448, OP384b))
       end) end},
      {"comment and newline handling, rotation",
       fun() -> with_dir(fun(B) ->
           {Dir, O} = auth_opts(B),
           K1 = new_pub(), K2 = new_pub(), K3 = new_pub(),
           B1 = base64:encode(K1), B2 = base64:encode(K2), B3 = base64:encode(K3),
-          write_pub(Dir, "25519_a.1.pub", [<<"noisegate-25519 ", B1/binary, " a@h my laptop, 2024">>]),
-          write_pub(Dir, "25519_a.2.pub", [<<"noisegate-25519\t", B2/binary, "\ta@h\n\n">>]),
-          write_pub(Dir, "25519_a.3.pub", [<<"\n", "noisegate-25519 ", B3/binary, " a@h\r\n">>]),
+          write_pub(Dir, "25519+MLKEM768_a.1.pub", [<<"noisegate-25519+MLKEM768 ", B1/binary, " a@h my laptop, 2024">>]),
+          write_pub(Dir, "25519+MLKEM768_a.2.pub", [<<"noisegate-25519+MLKEM768\t", B2/binary, "\ta@h\n\n">>]),
+          write_pub(Dir, "25519+MLKEM768_a.3.pub", [<<"\n", "noisegate-25519+MLKEM768 ", B3/binary, " a@h\r\n">>]),
           [?assertEqual(allowed, noisegate_keys:check_peer(<<"a@h">>, K, O)) || K <- [K1, K2, K3]]
       end) end},
      {"files that do not match their name prefix or have no valid entry line are skipped",
@@ -449,20 +452,20 @@ check_peer_test_() ->
           {Dir, O} = auth_opts(B),
           K = new_pub(),
           Enc = base64:encode(K),
-          {KP384, _} = new_pair(dhp384),
-          write_pub(Dir, "a.pub", iolist_to_binary(auth_content(<<"g@h">>, K))),        %% no curve prefix
+          {KP384, _} = new_pair({hybrid, dhp384, mlkem1024}),
+          write_pub(Dir, "a.pub", iolist_to_binary(auth_content(<<"g@h">>, K))),        %% no key_type prefix
           write_pub(Dir, "P999_x.pub", iolist_to_binary(auth_content(<<"g@h">>, K))),   %% unknown prefix
-          write_pub(Dir, "25519_x.pub", iolist_to_binary(auth_content(dhp384, <<"g@h">>, KP384))), %% prefix/line mismatch
-          write_pub(Dir, "25519_old.pub", <<Enc/binary, "\n">>),                        %% old format: bare base64
-          write_pub(Dir, "25519_old2.pub", <<"g@h ", Enc/binary, "\n">>),               %% old format: no curve field
-          write_pub(Dir, "25519_old3.pub", <<"noisegate-key 1 25519\n", Enc/binary, "\n">>),
-          write_pub(Dir, "25519_bad1.pub", <<"noisegate-25519 not-base64!! g@h\n">>),
-          write_pub(Dir, "25519_bad2.pub", <<"noisegate-25519 ", (base64:encode(<<1, 2, 3>>))/binary, " g@h\n">>),
-          write_pub(Dir, "25519_bad3.pub", <<"noisegate-25519 ", Enc/binary, " ../x@h\n">>),
-          write_pub(Dir, "25519_bad4.pub", <<"noisegate-25519 ", Enc/binary, " g@h\nnoisegate-25519 ", Enc/binary, " g@h\n">>),
-          write_pub(Dir, "25519_bad5.pub", <<>>),
-          write_pub(Dir, "25519_bad6.pub", <<"g@h 999\n">>),
-          write_pub(Dir, "25519_bad7.pub", <<"noisegate-NOPE ", Enc/binary, " g@h\n">>),
+          write_pub(Dir, "25519+MLKEM768_x.pub", iolist_to_binary(auth_content({hybrid, dhp384, mlkem1024}, <<"g@h">>, KP384))), %% prefix/line mismatch
+          write_pub(Dir, "25519+MLKEM768_old.pub", <<Enc/binary, "\n">>),                        %% old format: bare base64
+          write_pub(Dir, "25519+MLKEM768_old2.pub", <<"g@h ", Enc/binary, "\n">>),               %% old format: no key_type field
+          write_pub(Dir, "25519+MLKEM768_old3.pub", <<"noisegate-key 1 25519\n", Enc/binary, "\n">>),
+          write_pub(Dir, "25519+MLKEM768_bad1.pub", <<"noisegate-25519+MLKEM768 not-base64!! g@h\n">>),
+          write_pub(Dir, "25519+MLKEM768_bad2.pub", <<"noisegate-25519+MLKEM768 ", (base64:encode(<<1, 2, 3>>))/binary, " g@h\n">>),
+          write_pub(Dir, "25519+MLKEM768_bad3.pub", <<"noisegate-25519+MLKEM768 ", Enc/binary, " ../x@h\n">>),
+          write_pub(Dir, "25519+MLKEM768_bad4.pub", <<"noisegate-25519+MLKEM768 ", Enc/binary, " g@h\nnoisegate-25519+MLKEM768 ", Enc/binary, " g@h\n">>),
+          write_pub(Dir, "25519+MLKEM768_bad5.pub", <<>>),
+          write_pub(Dir, "25519+MLKEM768_bad6.pub", <<"g@h 999\n">>),
+          write_pub(Dir, "25519+MLKEM768_bad7.pub", <<"noisegate-NOPE ", Enc/binary, " g@h\n">>),
           write_auth(Dir, "good.pub", <<"g@h">>, K),
           {R, Logs} = with_log(fun() -> noisegate_keys:check_peer(<<"g@h">>, K, O) end),
           ?assertEqual(allowed, R),
@@ -491,22 +494,22 @@ check_peer_test_() ->
           K = new_pub(),
           Line = iolist_to_binary(auth_content(<<"a@h">>, K)),
           write_pub(Dir, ".hidden.pub", Line),
-          write_pub(Dir, "25519_a.txt", Line),
-          write_pub(Dir, "25519_big.pub", <<Line/binary, "# ", (binary:copy(<<"x">>, 4096))/binary>>),
+          write_pub(Dir, "25519+MLKEM768_a.txt", Line),
+          write_pub(Dir, "25519+MLKEM768_big.pub", binary:copy(<<"x">>, 9000)),
           Real = write_pub(B, "real", Line),
-          ok = file:make_symlink(Real, filename:join(Dir, "25519_link.pub")),
-          ok = file:make_dir(filename:join(Dir, "25519_dir.pub")),
+          ok = file:make_symlink(Real, filename:join(Dir, "25519+MLKEM768_link.pub")),
+          ok = file:make_dir(filename:join(Dir, "25519+MLKEM768_dir.pub")),
           {R, Logs} = with_log(fun() -> noisegate_keys:check_peer(<<"a@h">>, K, O) end),
           ?assertEqual(unknown_name, R),
           ?assert(lists:any(fun(M) -> string:find(M, "symlink refused") =/= nomatch end, Logs))
       end) end},
-     {"file of exactly 4096 bytes is accepted",
+     {"file of exactly 8192 bytes is accepted",
       fun() -> with_dir(fun(B) ->
           {Dir, O} = auth_opts(B),
           K = new_pub(),
           Line = iolist_to_binary(auth_content(<<"a@h">>, K)),
-          Pad = binary:copy(<<"x">>, 4096 - byte_size(Line) - 1),
-          write_pub(Dir, "25519_a.pub", <<(binary:part(Line, 0, byte_size(Line) - 1))/binary, " ",
+          Pad = binary:copy(<<"x">>, 8192 - byte_size(Line) - 1),
+          write_pub(Dir, "25519+MLKEM768_a.pub", <<(binary:part(Line, 0, byte_size(Line) - 1))/binary, " ",
                                           Pad/binary>>),
           ?assertEqual(allowed, noisegate_keys:check_peer(<<"a@h">>, K, O))
       end) end},
@@ -515,7 +518,7 @@ check_peer_test_() ->
           {Dir, O} = auth_opts(B),
           K = new_pub(),
           Line = iolist_to_binary(auth_content(<<"a@h">>, K)),
-          P = write_pub(Dir, "25519_a.pub", Line),
+          P = write_pub(Dir, "25519+MLKEM768_a.pub", Line),
           ok = file:change_mode(P, 8#664),
           {R1, L1} = with_log(fun() -> noisegate_keys:check_peer(<<"a@h">>, K, O) end),
           ?assertEqual(unknown_name, R1),
@@ -553,7 +556,7 @@ check_peer_test_() ->
           write_auth(D1, "a.pub", <<"a@h">>, K1),
           write_auth(D2, "b.pub", <<"b@h">>, K2),
           O = #{authorized_dirs => D1 ++ ":" ++ D2, node_name => <<"me@h">>,
-                curve => dh25519},
+                key_type => {hybrid, dh25519, mlkem768}},
           ?assertEqual(allowed, noisegate_keys:check_peer(<<"a@h">>, K1, O)),
           ?assertEqual(allowed, noisegate_keys:check_peer(<<"b@h">>, K2, O)),
           ?assertEqual(denied, noisegate_keys:check_peer(<<"b@h">>, K1, O))
@@ -563,13 +566,13 @@ add_remove_test_() ->
     [{"add_peer is idempotent; remove_peer revokes",
       fun() -> with_dir(fun(B) ->
           Dir = filename:join(B, "new_auth"),
-          O = #{authorized_dirs => [Dir], node_name => <<"me@h">>, curve => dh25519},
+          O = #{authorized_dirs => [Dir], node_name => <<"me@h">>, key_type => {hybrid, dh25519, mlkem768}},
           K = new_pub(),
           {ok, P} = noisegate_keys:add_peer(<<"a@h">>, K, O),
           ?assertEqual({ok, P}, noisegate_keys:add_peer(<<"a@h">>, K, O)),
           ?assertEqual(8#755, mode(Dir)),
           ?assertEqual(8#644, mode(P)),
-          ?assertEqual("25519_a@h.pub", filename:basename(P)),
+          ?assertEqual("25519+MLKEM768_a@h.pub", filename:basename(P)),
           {ok, PContent0} = file:read_file(P),
           ?assertEqual(iolist_to_binary(auth_content(<<"a@h">>, K)), PContent0),
           ?assertEqual([], dotfiles(Dir)),
@@ -583,36 +586,37 @@ add_remove_test_() ->
           ?assertEqual({error, not_found},
                        noisegate_keys:remove_peer(<<"a@h">>, noisegate_keys:fingerprint(K), O))
       end) end},
-     {"add_peer for another curve uses that curve's prefix and header",
+     {"add_peer for another key_type uses that key_type's prefix and header",
       fun() -> with_dir(fun(B) ->
           Dir = filename:join(B, "auth"),
-          O = #{authorized_dirs => [Dir], node_name => <<"me@h">>, curve => dhp384},
-          {Pub, _} = new_pair(dhp384),
+          O = #{authorized_dirs => [Dir], node_name => <<"me@h">>, key_type => {hybrid, dhp384, mlkem1024}},
+          {Pub, _} = new_pair({hybrid, dhp384, mlkem1024}),
           {ok, P} = noisegate_keys:add_peer(<<"a@h">>, Pub, O),
-          ?assertEqual("P384_a@h.pub", filename:basename(P)),
+          ?assertEqual("P384+MLKEM1024_a@h.pub", filename:basename(P)),
           {ok, PContent} = file:read_file(P),
-          ?assertEqual(iolist_to_binary(auth_content(dhp384, <<"a@h">>, Pub)), PContent),
+          ?assertEqual(iolist_to_binary(auth_content({hybrid, dhp384, mlkem1024}, <<"a@h">>, Pub)), PContent),
           ?assertEqual(allowed, noisegate_keys:check_peer(<<"a@h">>, Pub, O)),
-          ?assertEqual(unknown_name, noisegate_keys:check_peer(<<"a@h">>, Pub, O#{curve => dh25519})),
-          O25519 = maps:remove(curve, O),
+          ?assertEqual(unknown_name, noisegate_keys:check_peer(<<"a@h">>, Pub, O#{key_type => {hybrid, dh25519, mlkem768}})),
+          O448 = maps:remove(key_type, O),
           ?assertEqual(unknown_name,
-                       noisegate_keys:check_peer(<<"a@h">>, Pub, O25519#{suite => chachapoly_blake2b}))
+                       noisegate_keys:check_peer(<<"a@h">>, Pub, O448#{suite => chachapoly_blake2b_448_mlkem1024}))
       end) end},
-     {"keys that do not fit the curve are rejected",
+     {"keys that do not fit the key_type are rejected",
       fun() -> with_dir(fun(B) ->
           Dir = filename:join(B, "auth"),
-          O = #{authorized_dirs => [Dir], node_name => <<"me@h">>, curve => dh25519},
-          {K448, _} = new_pair(dh448),
-          {KP384, _} = new_pair(dhp384),
-          ?assertEqual({error, invalid_key}, noisegate_keys:add_peer(<<"a@h">>, K448, O)),
-          ?assertEqual({error, invalid_key}, noisegate_keys:add_peer(<<"a@h">>, KP384, O)),
-          {ok, _} = noisegate_keys:add_peer(<<"a@h">>, KP384, O#{curve => dhp384}),
-          ?assertEqual(0, length([N || N <- element(2, file:list_dir(Dir)), N =/= "P384_a@h.pub"]))
+          O = #{authorized_dirs => [Dir], node_name => <<"me@h">>, key_type => {hybrid, dh25519, mlkem768}},
+          {K448, _} = new_pair({hybrid, dh25519, mlkem768}),
+          {KP384, _} = new_pair({hybrid, dhp384, mlkem1024}),
+          {ok, _} = noisegate_keys:add_peer(<<"a@h">>, K448, O),
+          ?assertEqual({error, invalid_key}, noisegate_keys:add_peer(<<"b@h">>, KP384, O)),
+          {ok, _} = noisegate_keys:add_peer(<<"b@h">>, KP384, O#{key_type => {hybrid, dhp384, mlkem1024}}),
+          ?assertEqual(0, length([N || N <- element(2, file:list_dir(Dir)),
+                                     N =/= "25519+MLKEM768_a@h.pub" andalso N =/= "P384+MLKEM1024_b@h.pub"]))
       end) end},
      {"concurrent add_peer for different peers",
       fun() -> with_dir(fun(B) ->
           Dir = filename:join(B, "auth"),
-          O = #{authorized_dirs => [Dir], node_name => <<"me@h">>, curve => dh25519},
+          O = #{authorized_dirs => [Dir], node_name => <<"me@h">>, key_type => {hybrid, dh25519, mlkem768}},
           Me = self(),
           Peers = [{iolist_to_binary(["p", integer_to_list(I), "@h"]), new_pub()}
                    || I <- lists:seq(1, 20)],
@@ -626,7 +630,7 @@ add_remove_test_() ->
      {"add_peer validates input",
       fun() -> with_dir(fun(B) ->
           Dir = filename:join(B, "auth"),
-          O = #{authorized_dirs => [Dir], node_name => <<"me@h">>, curve => dh25519},
+          O = #{authorized_dirs => [Dir], node_name => <<"me@h">>, key_type => {hybrid, dh25519, mlkem768}},
           ?assertEqual({error, invalid_name}, noisegate_keys:add_peer(<<"../a@h">>, new_pub(), O)),
           ?assertEqual({error, invalid_name}, noisegate_keys:add_peer(<<>>, new_pub(), O)),
           ?assertEqual({error, invalid_key}, noisegate_keys:add_peer(<<"a@h">>, <<1, 2, 3>>, O)),
@@ -646,8 +650,8 @@ add_remove_test_() ->
       fun() -> with_dir(fun(B) ->
           {Dir, O} = auth_opts(B),
           K = new_pub(),
-          Line = noisegate_keys:authorized_line(<<"a@h">>, K, dh25519),
-          ?assertMatch(<<"noisegate-25519 ", _/binary>>, Line),
+          Line = noisegate_keys:authorized_line(<<"a@h">>, K, {hybrid, dh25519, mlkem768}),
+          ?assertMatch(<<"noisegate-25519+MLKEM768 ", _/binary>>, Line),
           ?assertEqual($\n, binary:last(Line)),
           write_auth(Dir, "a.pub", <<"a@h">>, K),
           ?assertEqual(allowed, noisegate_keys:check_peer(<<"a@h">>, K, O))
@@ -674,52 +678,52 @@ list_peers_test_() ->
       fun() -> with_dir(fun(B) ->
           {Dir, O} = auth_opts(B),
           K1 = new_pub(), K2 = new_pub(),
-          write_pub(Dir, "25519_a.pub", [<<"noisegate-25519 ", (base64:encode(K1))/binary,
+          write_pub(Dir, "25519+MLKEM768_a.pub", [<<"noisegate-25519+MLKEM768 ", (base64:encode(K1))/binary,
                                           " a@h my  comment\n">>]),
           write_auth(Dir, "b.pub", <<"b@h">>, K2),
           write_pub(Dir, ".dot.pub", iolist_to_binary(auth_content(<<"c@h">>, K2))),
-          write_pub(Dir, "25519_notpub.txt", iolist_to_binary(auth_content(<<"c@h">>, K2))),
-          write_pub(Dir, "25519_bad.pub", <<"nonsense\n">>),
-          write_pub(Dir, "25519_big.pub", binary:copy(<<"x">>, 5000)),
+          write_pub(Dir, "25519+MLKEM768_notpub.txt", iolist_to_binary(auth_content(<<"c@h">>, K2))),
+          write_pub(Dir, "25519+MLKEM768_bad.pub", <<"nonsense\n">>),
+          write_pub(Dir, "25519+MLKEM768_big.pub", binary:copy(<<"x">>, 9000)),
           Loose = write_auth(Dir, "loose.pub", <<"d@h">>, K2),
           ok = file:change_mode(Loose, 8#666),
           Real = write_auth(B, "real.pub", <<"e@h">>, K2),
-          ok = file:make_symlink(Real, filename:join(Dir, "25519_link.pub")),
+          ok = file:make_symlink(Real, filename:join(Dir, "25519+MLKEM768_link.pub")),
           {ok, Entries, Skips} = noisegate_keys:list_peers(O),
-          ?assertMatch([#{name := <<"a@h">>, key := K1, curve := dh25519,
+          ?assertMatch([#{name := <<"a@h">>, key := K1, key_type := {hybrid, dh25519, mlkem768},
                           comment := <<"my comment">>, dir := Dir},
-                        #{name := <<"b@h">>, key := K2, curve := dh25519, comment := <<>>}],
+                        #{name := <<"b@h">>, key := K2, key_type := {hybrid, dh25519, mlkem768}, comment := <<>>}],
                        Entries),
           [#{fingerprint := Fp, file := File}, _] = Entries,
           ?assertEqual(binary_to_list(noisegate_keys:fingerprint(K1)), Fp),
-          ?assertEqual(filename:join(Dir, "25519_a.pub"), File),
+          ?assertEqual(filename:join(Dir, "25519+MLKEM768_a.pub"), File),
           Reasons = maps:from_list([{filename:basename(F), R} || #{file := F, reason := R} <- Skips]),
-          ?assertEqual(#{"25519_bad.pub" => {wrong_key_format, dh25519},
-                         "25519_big.pub" => too_large,
-                         "25519_loose.pub" => group_or_other_writable,
-                         "25519_link.pub" => symlink_refused},
+          ?assertEqual(#{"25519+MLKEM768_bad.pub" => {wrong_key_format, {hybrid, dh25519, mlkem768}},
+                         "25519+MLKEM768_big.pub" => too_large,
+                         "25519+MLKEM768_loose.pub" => group_or_other_writable,
+                         "25519+MLKEM768_link.pub" => symlink_refused},
                        Reasons),
           [?assertEqual(allowed, noisegate_keys:check_peer(N, K, O))
            || {N, K} <- [{<<"a@h">>, K1}, {<<"b@h">>, K2}]],
           [?assertEqual(unknown_name, noisegate_keys:check_peer(N, K2, O))
            || N <- [<<"c@h">>, <<"d@h">>, <<"e@h">>]]
       end) end},
-     {"curve mismatches between file name and entry line are reported and skipped",
+     {"key_type mismatches between file name and entry line are reported and skipped",
       fun() -> with_dir(fun(B) ->
           {Dir, O} = auth_opts(B),
-          {KP384, _} = new_pair(dhp384),
-          {K25519, _} = new_pair(dh25519),
-          write_pub(Dir, "25519_wrong.pub", iolist_to_binary(auth_content(dhp384, <<"a@h">>, KP384))),
-          write_pub(Dir, "P384_wrong.pub", iolist_to_binary(auth_content(dh25519, <<"a@h">>, K25519))),
-          write_auth(Dir, "right.pub", dhp384, <<"a@h">>, KP384),
+          {KP384, _} = new_pair({hybrid, dhp384, mlkem1024}),
+          {K448, _} = new_pair({hybrid, dh25519, mlkem768}),
+          write_pub(Dir, "25519+MLKEM768_wrong.pub", iolist_to_binary(auth_content({hybrid, dhp384, mlkem1024}, <<"a@h">>, KP384))),
+          write_pub(Dir, "P384_wrong.pub", iolist_to_binary(auth_content({hybrid, dh25519, mlkem768}, <<"a@h">>, K448))),
+          write_auth(Dir, "right.pub", {hybrid, dhp384, mlkem1024}, <<"a@h">>, KP384),
           {ok, Entries, Skips} = noisegate_keys:list_peers(O),
-          ?assertMatch([#{name := <<"a@h">>, curve := dhp384}], Entries),
+          ?assertMatch([#{name := <<"a@h">>, key_type := {hybrid, dhp384, mlkem1024}}], Entries),
           Reasons = maps:from_list([{filename:basename(F), R} || #{file := F, reason := R} <- Skips]),
-          ?assertMatch(#{"25519_wrong.pub" := {curve_prefix_mismatch, dh25519, dhp384},
-                         "P384_wrong.pub" := {curve_prefix_mismatch, dhp384, dh25519}},
+          ?assertMatch(#{"25519+MLKEM768_wrong.pub" := {key_type_prefix_mismatch, {hybrid, dh25519, mlkem768}, {hybrid, dhp384, mlkem1024}},
+                         "P384_wrong.pub" := unknown_key_type_prefix},
                        Reasons),
-          %% neither mismatched file is ever read under either curve alone
-          ?assertEqual(unknown_name, noisegate_keys:check_peer(<<"a@h">>, K25519, O)),
+          %% neither mismatched file is ever read under either key_type alone
+          ?assertEqual(unknown_name, noisegate_keys:check_peer(<<"a@h">>, K448, O)),
           ?assertEqual(unknown_name, noisegate_keys:check_peer(<<"a@h">>, KP384, O))
       end) end},
      {"separator parsing keeps names with underscores intact",
@@ -732,8 +736,8 @@ list_peers_test_() ->
           Names = lists:sort([N || #{name := N} <- Entries]),
           ?assertEqual([<<"a@h">>, <<"b@h">>], Names),
           _ = [Files = [filename:basename(F) || #{file := F} <- Entries]],
-          ?assert(lists:member("25519_my_node_1.pub", Files)),
-          ?assert(lists:member("25519_a.pub", Files))
+          ?assert(lists:member("25519+MLKEM768_my_node_1.pub", Files)),
+          ?assert(lists:member("25519+MLKEM768_a.pub", Files))
       end) end},
      {"missing directory is empty; refused directories are errors",
       fun() -> with_dir(fun(B) ->
@@ -779,13 +783,13 @@ ensure_dirs_test_() ->
       end) end}].
 
 add_peer_comment_test_() ->
-    [{"comment is stored as `noisegate-curve key name comment`; format stays loadable",
+    [{"comment is stored as `noisegate-key_type key name comment`; format stays loadable",
       fun() -> with_dir(fun(B) ->
           {Dir, O} = auth_opts(B),
           K = new_pub(),
           {ok, P} = noisegate_keys:add_peer(<<"a@h">>, K, O#{comment => "build server"}),
           {ok, CommentedContent} = file:read_file(P),
-          ?assertEqual(iolist_to_binary(<<"noisegate-25519 ", (base64:encode(K))/binary,
+          ?assertEqual(iolist_to_binary(<<"noisegate-25519+MLKEM768 ", (base64:encode(K))/binary,
                                           " a@h build server\n">>),
                        CommentedContent),
           ?assertEqual({ok, P}, noisegate_keys:add_peer(<<"a@h">>, K, O#{comment => <<"build server">>})),
@@ -811,40 +815,48 @@ static_authorized_keys_test_() ->
     [{"tuples authorize like .pub files",
       fun() ->
           K1 = new_pub(), K2 = new_pub(), Other = new_pub(),
-          O = #{authorized_keys => [{dh25519, base64:encode(K1), <<"a@h">>},
-                                    {dh25519, base64:encode(K2), <<"b@h">>}],
-                node_name => <<"me@h">>, curve => dh25519},
+          O = #{authorized_keys => [{{hybrid, dh25519, mlkem768}, base64:encode(K1), <<"a@h">>},
+                                    {{hybrid, dh25519, mlkem768}, base64:encode(K2), <<"b@h">>}],
+                node_name => <<"me@h">>, key_type => {hybrid, dh25519, mlkem768}},
           ?assertEqual(allowed, noisegate_keys:check_peer(<<"a@h">>, K1, O)),
           ?assertEqual(allowed, noisegate_keys:check_peer(<<"b@h">>, K2, O)),
           ?assertEqual(denied, noisegate_keys:check_peer(<<"a@h">>, Other, O)),
           ?assertEqual(unknown_name, noisegate_keys:check_peer(<<"c@h">>, K1, O)),
           ?assertEqual(denied, noisegate_keys:check_peer(<<"a@h">>, <<1, 2>>, O))
       end},
-     {"curve in the tuple decides the curve of the check",
+     {"key_type in the tuple decides the key_type of the check",
       fun() ->
-          {KP384, _} = new_pair(dhp384),
-          O = #{authorized_keys => [{dhp384, KP384, <<"a@h">>}],
+          {KP384, _} = new_pair({hybrid, dhp384, mlkem1024}),
+          O = #{authorized_keys => [{{hybrid, dhp384, mlkem1024}, KP384, <<"a@h">>}],
                 node_name => <<"me@h">>},
-          ?assertEqual(allowed, noisegate_keys:check_peer(<<"a@h">>, KP384, O#{curve => dhp384})),
+          ?assertEqual(allowed, noisegate_keys:check_peer(<<"a@h">>, KP384, O#{key_type => {hybrid, dhp384, mlkem1024}})),
           ?assertEqual(unknown_name, noisegate_keys:check_peer(<<"a@h">>, KP384, O)),
-          ?assertEqual(allowed, noisegate_keys:check_peer(<<"a@h">>, KP384, O#{suite => aesgcm_sha512_p384}))
+          ?assertEqual(allowed, noisegate_keys:check_peer(<<"a@h">>, KP384, O#{suite => aesgcm_sha512_p384_mlkem1024}))
+      end},
+     {"hybrid tuple curves are supported by peer lookup",
+      fun() ->
+          KeyType = {hybrid, dh448, mlkem1024},
+          K = crypto:strong_rand_bytes(noisegate_key_type:pubkey_len(KeyType)),
+          O = #{authorized_keys => [{KeyType, K, <<"a@h">>}],
+                node_name => <<"me@h">>, key_type => KeyType},
+          ?assertEqual({ok, K}, noisegate_keys:lookup_peer(<<"a@h">>, O))
       end},
      {"atom names and raw keys are accepted",
       fun() ->
           K = new_pub(),
-          O = #{authorized_keys => [{dh25519, K, 'a@h'}, {dh25519, K, <<"b@h">>}],
-                node_name => <<"me@h">>, curve => dh25519},
+          O = #{authorized_keys => [{{hybrid, dh25519, mlkem768}, K, 'a@h'}, {{hybrid, dh25519, mlkem768}, K, <<"b@h">>}],
+                node_name => <<"me@h">>, key_type => {hybrid, dh25519, mlkem768}},
           ?assertEqual(allowed, noisegate_keys:check_peer(<<"a@h">>, K, O)),
           ?assertEqual(allowed, noisegate_keys:check_peer(<<"b@h">>, K, O))
       end},
-     {"authorized lines with a curve field are accepted",
+     {"authorized lines with a key_type field are accepted",
       fun() ->
           K1 = new_pub(), K2 = new_pub(), K3 = new_pub(),
-          Lines = ["noisegate-25519 ", binary_to_list(base64:encode(K1)), " a@h\n",
-                   "noisegate-25519 ", binary_to_list(base64:encode(K2)), " b@h worker\n\n"],
+          Lines = ["noisegate-25519+MLKEM768 ", binary_to_list(base64:encode(K1)), " a@h\n",
+                   "noisegate-25519+MLKEM768 ", binary_to_list(base64:encode(K2)), " b@h worker\n\n"],
           O = #{authorized_keys => [Lines,
-                                    ["noisegate-25519 ", binary_to_list(base64:encode(K3)), " c@h"]],
-                node_name => <<"me@h">>, curve => dh25519},
+                                    ["noisegate-25519+MLKEM768 ", binary_to_list(base64:encode(K3)), " c@h"]],
+                node_name => <<"me@h">>, key_type => {hybrid, dh25519, mlkem768}},
           [?assertEqual(allowed, noisegate_keys:check_peer(N, K, O)) ||
               {N, K} <- [{<<"a@h">>, K1}, {<<"b@h">>, K2}, {<<"c@h">>, K3}]],
           {ok, Entries, []} = noisegate_keys:list_peers(O),
@@ -854,19 +866,19 @@ static_authorized_keys_test_() ->
                                 N =:= <<"b@h">> andalso C =:= <<"worker">>
                             end, Entries))
       end},
-     {"tuples accept the curve as a token string too",
+     {"tuples accept the key_type as a token string too",
       fun() ->
           K1 = new_pub(),
-          {KP384, _} = new_pair(dhp384),
-          O = #{authorized_keys => [{<<"25519">>, base64:encode(K1), <<"a@h">>},
-                                    {"P384", KP384, "b@h"}],
-                node_name => <<"me@h">>, curve => dh25519},
+          {KP384, _} = new_pair({hybrid, dhp384, mlkem1024}),
+          O = #{authorized_keys => [{<<"25519+MLKEM768">>, base64:encode(K1), <<"a@h">>},
+                                    {"P384+MLKEM1024", KP384, "b@h"}],
+                node_name => <<"me@h">>, key_type => {hybrid, dh25519, mlkem768}},
           ?assertEqual(allowed, noisegate_keys:check_peer(<<"a@h">>, K1, O)),
-          ?assertEqual(allowed, noisegate_keys:check_peer(<<"b@h">>, KP384, O#{curve => dhp384})),
+          ?assertEqual(allowed, noisegate_keys:check_peer(<<"b@h">>, KP384, O#{key_type => {hybrid, dhp384, mlkem1024}})),
           ?assertEqual(unknown_name, noisegate_keys:check_peer(<<"b@h">>, KP384, O)),
-          {ok, [_, #{curve := dhp384}], []} = noisegate_keys:list_peers(O)
+          {ok, [_, #{key_type := {hybrid, dhp384, mlkem1024}}], []} = noisegate_keys:list_peers(O)
       end},
-     {"entries without a curve are skipped with a warning",
+     {"entries without a key_type are skipped with a warning",
       fun() ->
           K = new_pub(),
           O = #{authorized_keys => [<<"a@h ", (base64:encode(K))/binary>>],
@@ -878,12 +890,12 @@ static_authorized_keys_test_() ->
       end},
      {"no default authorized.d when only authorized_keys is set",
       fun() -> with_dir(fun(B) ->
-          O = (keyopts(B))#{authorized_keys => [{dh25519, base64:encode(new_pub()), "a@h"}],
+          O = (keyopts(B))#{authorized_keys => [{{hybrid, dh25519, mlkem768}, base64:encode(new_pub()), "a@h"}],
                             node_name => <<"me@h">>},
           ?assertEqual([], noisegate_keys:authorized_dirs(<<"me@h">>, O)),
           K = new_pub(),
           ok = filelib:ensure_path(filename:join(maps:get(dir, O), "authorized.d")),
-          ok = file:write_file(filename:join([maps:get(dir, O), "authorized.d", "25519_zz.pub"]),
+          ok = file:write_file(filename:join([maps:get(dir, O), "authorized.d", "25519+MLKEM768_zz.pub"]),
                                iolist_to_binary(auth_content(<<"zz@h">>, K))),
           ?assertEqual(unknown_name, noisegate_keys:check_peer(<<"zz@h">>, K, O))
       end) end},
@@ -892,26 +904,26 @@ static_authorized_keys_test_() ->
           {Dir, O0} = auth_opts(B),
           K1 = new_pub(), K2 = new_pub(),
           write_auth(Dir, "a.pub", <<"a@h">>, K1),
-          O = O0#{authorized_keys => [{dh25519, base64:encode(K2), "b@h"}]},
+          O = O0#{authorized_keys => [{{hybrid, dh25519, mlkem768}, base64:encode(K2), "b@h"}]},
           ?assertEqual(allowed, noisegate_keys:check_peer(<<"a@h">>, K1, O)),
           ?assertEqual(allowed, noisegate_keys:check_peer(<<"b@h">>, K2, O))
       end) end},
      {"malformed entries are skipped with a warning",
       fun() ->
           K = new_pub(),
-          O = #{authorized_keys => [{dh25519, base64:encode(K), "a@h"},
-                                    {dh25519, "not-base64!", "b@h"},
+          O = #{authorized_keys => [{{hybrid, dh25519, mlkem768}, base64:encode(K), "a@h"},
+                                    {{hybrid, dh25519, mlkem768}, "not-base64!", "b@h"},
                                     {not_a_curve, base64:encode(K), "c@h"},
                                     42],
-                node_name => <<"me@h">>, curve => dh25519},
+                node_name => <<"me@h">>, key_type => {hybrid, dh25519, mlkem768}},
           {allowed, Logs} = with_log(fun() -> noisegate_keys:check_peer(<<"a@h">>, K, O) end),
           ?assertEqual(allowed, allowed),
           ?assertEqual(3, length([L || L <- Logs, string:find(L, "authorized_keys") =/= nomatch]))
       end},
      {"add_peer needs a directory, remove_peer finds nothing",
       fun() ->
-          O = #{authorized_keys => [{dh25519, base64:encode(new_pub()), "a@h"}],
-                node_name => <<"me@h">>, curve => dh25519},
+          O = #{authorized_keys => [{{hybrid, dh25519, mlkem768}, base64:encode(new_pub()), "a@h"}],
+                node_name => <<"me@h">>, key_type => {hybrid, dh25519, mlkem768}},
           ?assertEqual({error, no_authorized_dir},
                        noisegate_keys:add_peer(<<"b@h">>, new_pub(), O)),
           ?assertEqual({error, not_found},

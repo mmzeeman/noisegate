@@ -1,9 +1,9 @@
-%% @author Maas-Maarten Zeeman <mmzeeman@xs4all.nl>
-%% @copyright 2026 Maas-Maarten Zeeman
+%% @author MM Zeeman <mm@z33m4n.nl>
+%% @copyright 2026 MM Zeeman
 %% @doc Config server, which manages the configuration.
 %% @end
 
-%% Copyright 2026 Maas-Maarten Zeeman <mmzeeman@xs4all.nl>
+%% Copyright 2026 MM Zeeman <mm@z33m4n.nl>
 %%
 %% Licensed under the Apache License, Version 2.0 (the "License");
 %% you may not use this file except in compliance with the License.
@@ -29,7 +29,8 @@
     connection_settings/0,
     key_info/0,
     node_name/0,
-    limit_handle/0
+    limit_handle/0,
+    replay_handle/0
 ]).
 
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2, code_change/3]).
@@ -47,10 +48,12 @@ load_settings() ->
     case noisegate_settings:parse() of
         {ok, Parsed} ->
             LimitHandle = noisegate_limit:new(maps:get(max_pending, Parsed)),
+            ReplayHandle = noisegate_replay,
             Values = maps:merge(maps:without([key_options, hs_opts], Parsed),
                                 maps:get(hs_opts, Parsed)),
             Published = maps:merge(Values, maps:get(key_options, Parsed)),
-            true = ets:insert(?TABLE, [{limit_handle, LimitHandle} |
+            true = ets:insert(?TABLE, [{limit_handle, LimitHandle},
+                                       {replay_handle, ReplayHandle} |
                                        maps:to_list(Published)]),
             ok;
         {error, Reason} ->
@@ -72,7 +75,8 @@ connection_settings() ->
     BaseKeys = [node_name, fingerprint, send_timeout_ms,
                 sender_policy, receiver_policy],
     HandshakeKeys = [handshake_timeout_ms, send_timeout_ms, max_pending, suite,
-                     accept_suites, own_name, node_name, limit_handle],
+                     accept_suites, own_name, node_name, limit_handle,
+                     clock_skew_ms, replay_cache_max, replay_handle],
     case setting_values(lists:usort(BaseKeys ++ HandshakeKeys)) of
         {ok, Values} ->
             case optional_setting_values([dir, generate, authorized_dirs,
@@ -96,6 +100,9 @@ node_name() ->
 
 limit_handle() ->
     table_value(limit_handle).
+
+replay_handle() ->
+    table_value(replay_handle).
 
 init([]) ->
     %% Sensitive limits tracing and process_info exposure, but does not hide
@@ -161,22 +168,22 @@ load_node_key(NodeName, KeyOptions0, State) ->
     KeyOptions = KeyOptions0#{suite => Suite},
     maybe
         {ok, KeyInfo} ?= noisegate_keys:load_or_generate(NodeName, KeyOptions),
-        NodeCurve = noisegate_keys:curve(KeyInfo),
-        ok ?= noisegate_keys:check_authorized_curves(NodeCurve, KeyOptions),
+        NodeKeyType = noisegate_keys:key_type(KeyInfo),
+        ok ?= noisegate_keys:check_authorized_key_types(NodeKeyType, KeyOptions),
         Fingerprint = noisegate_keys:fingerprint(KeyInfo),
         true = ets:insert(?TABLE, [{node_name, NodeName},
                                    {own_name, NodeName},
                                    {fingerprint, Fingerprint}]),
         {ok, AcceptSuites} = table_value(accept_suites),
-        logger:notice("noisegate_dist: suite=~p accept_suites=~p curve=~p fingerprint=~ts",
-                      [Suite, AcceptSuites, NodeCurve, Fingerprint]),
+        logger:notice("noisegate_dist: suite=~p accept_suites=~p key_type=~p fingerprint=~ts",
+                      [Suite, AcceptSuites, NodeKeyType, Fingerprint]),
         {ok, State#state{key_info = KeyInfo}}
     else
-        {error, {curve_mismatch, Path, KeyCurve, SuiteCurve}} = Error ->
+        {error, {key_type_mismatch, Path, KeyKeyType, SuiteKeyType}} = Error ->
             logger:error("noisegate_dist: the configured suite ~tp needs a ~ts key, "
                          "but ~ts is a ~ts key",
-                         [Suite, noisegate_curves:token(SuiteCurve), Path,
-                          noisegate_curves:token(KeyCurve)]),
+                         [Suite, noisegate_key_type:token(SuiteKeyType), Path,
+                          noisegate_key_type:token(KeyKeyType)]),
             Error;
         {error, _} = Error ->
             Error

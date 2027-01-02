@@ -1,9 +1,9 @@
-%% @author Maas-Maarten Zeeman <mmzeeman@xs4all.nl>
-%% @copyright 2026 Maas-Maarten Zeeman
+%% @author MM Zeeman <mm@z33m4n.nl>
+%% @copyright 2026 MM Zeeman
 %% @doc Parsing and loading settings from an Erlang-term optfile.
 %% @end
 
-%% Copyright 2026 Maas-Maarten Zeeman <mmzeeman@xs4all.nl>
+%% Copyright 2026 MM Zeeman <mm@z33m4n.nl>
 %%
 %% Licensed under the Apache License, Version 2.0 (the "License");
 %% you may not use this file except in compliance with the License.
@@ -20,6 +20,16 @@
 -module(noisegate_settings).
 
 -export([parse/0, parse/1, read_optfile/1]).
+
+%% Every setting an optfile may contain. Any other key fails the load, so that
+%% a typo cannot silently leave a setting at its default.
+-define(CARRIER_KEYS, [handshake_timeout_ms, send_timeout_ms, max_pending,
+                       clock_skew_ms, replay_cache_max, suite, accept_suites]).
+-define(KEY_OPTION_KEYS, [dir, key_file, generate, authorized_dirs,
+                          authorized_keys]).
+-define(POLICY_KEYS, [chunk_size, padding, compression, rekey_after,
+                      max_packet, accept_compression,
+                      max_bytes_without_rekey]).
 
 -spec parse() -> {ok, map()} | {error, term()}.
 parse() ->
@@ -65,12 +75,18 @@ carrier_values(File) ->
                30000, "a positive integer"},
               {max_pending,
                file_value("max_pending", File, "64"),
-               64, "a positive integer"}],
+               64, "a positive integer"},
+              {clock_skew_ms,
+               file_value("clock_skew_ms", File, "120000"),
+               120000, "a positive integer"},
+              {replay_cache_max,
+               file_value("replay_cache_max", File, "10000"),
+               10000, "a positive integer"}],
     maybe
         {ok, Parsed} ?= parse_positive_values(Values, #{}),
-        {ok, Suite} ?= parse_suite(file_value("suite", File, "aesgcm_sha512_448")),
-        {ok, AcceptSuites} ?= parse_suites(file_value("accept_suites", File,
-                                                      "aesgcm_sha512")),
+        {ok, Suite} ?= parse_suite(file_value("suite", File, "aesgcm_sha256_25519_mlkem768")),
+        {ok, AcceptSuites} ?= parse_accept_suites(file_value("accept_suites", File, undefined),
+                                                   Suite),
         KeyOptions = key_option_settings(File),
         HsOpts = Parsed#{suite => Suite,
                          accept_suites => AcceptSuites},
@@ -79,6 +95,8 @@ carrier_values(File) ->
                hs_opts => HsOpts,
                key_options => KeyOptions,
                max_pending => maps:get(max_pending, Parsed),
+               clock_skew_ms => maps:get(clock_skew_ms, Parsed),
+               replay_cache_max => maps:get(replay_cache_max, Parsed),
                send_timeout_ms =>
                    maps:get(send_timeout_ms, Parsed)}}
     else
@@ -86,58 +104,13 @@ carrier_values(File) ->
     end.
 
 key_option_settings(File) ->
-    lists:foldl(fun(Key, Acc) ->
-                        case maps:find(Key, File) of
-                            {ok, Value} -> maps:put(option_atom(Key), Value, Acc);
-                            error -> Acc
-                        end
-                end,
-                #{},
-                key_option_keys()).
-
-key_option_keys() ->
-    ["dir",
-     "key_file",
-     "generate",
-     "authorized_dirs",
-     "authorized_keys"].
+    pick(File, ?KEY_OPTION_KEYS).
 
 policy_settings(File) ->
-    lists:foldl(fun(Key, Acc) ->
-                        case maps:find(Key, File) of
-                            {ok, Value} -> maps:put(option_atom(Key), Value, Acc);
-                            error -> Acc
-                        end
-                end,
-                #{},
-                policy_keys()).
+    pick(File, ?POLICY_KEYS).
 
-policy_keys() ->
-    ["chunk_size",
-     "padding",
-     "compression",
-     "rekey_after",
-     "max_packet",
-     "accept_compression",
-     "max_bytes_without_rekey"].
-
-option_atom("dir") -> dir;
-option_atom("generate") -> generate;
-option_atom("authorized_dirs") -> authorized_dirs;
-option_atom("authorized_keys") -> authorized_keys;
-option_atom("key_file") -> key_file;
-option_atom("chunk_size") -> chunk_size;
-option_atom("padding") -> padding;
-option_atom("compression") -> compression;
-option_atom("rekey_after") -> rekey_after;
-option_atom("max_packet") -> max_packet;
-option_atom("accept_compression") -> accept_compression;
-option_atom("max_bytes_without_rekey") -> max_bytes_without_rekey;
-option_atom("handshake_timeout_ms") -> handshake_timeout_ms;
-option_atom("suite") -> suite;
-option_atom("accept_suites") -> accept_suites;
-option_atom("max_pending") -> max_pending;
-option_atom("send_timeout_ms") -> send_timeout_ms.
+pick(File, Keys) ->
+    #{Key => Value || Key <- Keys, {ok, Value} <- [maps:find(atom_to_list(Key), File)]}.
 
 file_value(Key, File, Default) ->
     maps:get(Key, File, Default).
@@ -178,27 +151,37 @@ parse_suite(Value) ->
             {error, {invalid_setting, suite, Value, allowed_suites()}}
     end.
 
-parse_suites(Value) when is_list(Value), Value =/= [], is_atom(hd(Value)) ->
-    case lists:all(fun(Combo) -> combo_atom(Combo) =/= error end, Value) of
-        true ->
-            {ok, Value};
-        false ->
-            invalid_suites(Value)
-    end;
+parse_accept_suites(undefined, Suite) ->
+    {ok, [noisegate_protocol:suite_combo(Suite)]};
+parse_accept_suites(Value, _Suite) ->
+    parse_suites(Value).
+
+%% A comma-separated string or binary, or a list whose items are atoms,
+%% strings or binaries. A list starting with an integer is a plain string.
+parse_suites(Value) when is_list(Value), Value =/= [], not is_integer(hd(Value)) ->
+    collect_combos([suite_item(Item) || Item <- Value], Value);
 parse_suites(Value) when is_list(Value); is_binary(Value) ->
     Names = [string:trim(Name) || Name <- string:split(to_list(Value), ",", all)],
-    case Names =/= [] andalso lists:all(fun(Name) -> Name =/= "" end, Names) of
-        true ->
-            case [Combo || Name <- Names, {ok, Combo} <- [combo_atom(Name)]] of
-                Combos when length(Combos) =:= length(Names) ->
-                    {ok, Combos};
-                _ ->
-                    invalid_suites(Value)
-            end;
-        false -> invalid_suites(Value)
-    end;
+    collect_combos([combo_atom(Name) || Name <- Names], Value);
 parse_suites(Value) ->
     invalid_suites(Value).
+
+%% One item of an accept list; a string item may itself be comma-separated.
+suite_item(Item) when is_atom(Item) ->
+    combo_atom(Item);
+suite_item(Item) when is_binary(Item); is_list(Item), is_integer(hd(Item)) ->
+    parse_suites(Item);
+suite_item(_) ->
+    error.
+
+%% Results are `{ok, Combo}', `{ok, Combos}' or an error; any error rejects
+%% the whole value.
+collect_combos(Results, Value) ->
+    Combos = [Combo || {ok, Combo} <- Results],
+    case length(Combos) =:= length(Results) of
+        true -> {ok, lists:flatten(Combos)};
+        false -> invalid_suites(Value)
+    end.
 
 %% Accepts a suite atom or its name as a string or binary. The names are
 %% looked up without creating atoms.
@@ -241,7 +224,8 @@ allowed_suites() ->
 invalid_suites(Value) ->
     {error, {invalid_setting, accept_suites, Value,
              "comma-separated cipher/hash combinations: " ++
-                 lists:join(", ", [atom_to_list(C) || C <- noisegate_protocol:known_combos()])}}.
+                 lists:concat(lists:join(", ", noisegate_protocol:known_combos()))}}.
+
 to_list(Value) when is_binary(Value) ->
     unicode:characters_to_list(Value);
 to_list(Value) when is_list(Value) ->
@@ -289,7 +273,7 @@ env_optfile() ->
 
 %% Reads a config file in the spirit of `-ssl_dist_optfile`: Erlang term
 %% syntax, one `{Key, Value}` tuple per setting, for example `{suite,
-%% aesgcm_blake2b}.` or `{authorized_keys, [{"25519", "base64key", "a@h"}]}.`.
+%% aesgcm_sha256_25519_mlkem768}.` or `{authorized_keys, [{"25519+MLKEM768", "base64key", "a@h"}]}.`.
 %% Values accept the native terms and their string forms.
 %%
 %% The file is read through `erl_prim_loader:read_file/1`, like
@@ -348,19 +332,30 @@ file_settings([], _Path, Acc) ->
 file_settings([{Key, Value} | Rest], Path, Acc) ->
     case file_key(Key) of
         {ok, StringKey} ->
-            case expand_env(Value) of
-                {ok, Expanded} ->
-                    file_settings(Rest, Path, Acc#{StringKey => Expanded});
-                missing ->
-                    file_settings(Rest, Path, Acc);
-                {error, Why} ->
-                    {error, {bad_optfile, Path, Why}}
+            %% Check the name before expanding the value: an unset {env, _}
+            %% value would otherwise drop a misspelled key without a trace.
+            case known_key(StringKey) of
+                true ->
+                    case expand_env(Value) of
+                        {ok, Expanded} ->
+                            file_settings(Rest, Path, Acc#{StringKey => Expanded});
+                        missing ->
+                            file_settings(Rest, Path, Acc);
+                        {error, Why} ->
+                            {error, {bad_optfile, Path, Why}}
+                    end;
+                false ->
+                    {error, {bad_optfile, Path, {unknown_key, Key}}}
             end;
         error ->
             {error, {bad_optfile, Path, {invalid_key, Key}}}
     end;
 file_settings([Term | _], Path, _Acc) ->
     {error, {bad_optfile, Path, {invalid_term, Term}}}.
+
+known_key(Name) ->
+    lists:any(fun(Key) -> atom_to_list(Key) =:= Name end,
+              ?CARRIER_KEYS ++ ?KEY_OPTION_KEYS ++ ?POLICY_KEYS).
 
 file_key(Key) when is_atom(Key) ->
     {ok, atom_to_list(Key)};

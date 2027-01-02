@@ -1,9 +1,9 @@
-%% @author Maas-Maarten Zeeman <mmzeeman@xs4all.nl>
-%% @copyright 2026 Maas-Maarten Zeeman
+%% @author MM Zeeman <mm@z33m4n.nl>
+%% @copyright 2026 MM Zeeman
 %% @doc Pure wire format helpers for the noisegate handshake.
 %% @end
 
-%% Copyright 2026 Maas-Maarten Zeeman <mmzeeman@xs4all.nl>
+%% Copyright 2026 MM Zeeman <mm@z33m4n.nl>
 %%
 %% Licensed under the Apache License, Version 2.0 (the "License");
 %% you may not use this file except in compliance with the License.
@@ -19,34 +19,38 @@
 
 -module(noisegate_protocol).
 
--ifdef(TEST).
--export([unpad/2]).
--endif.
-
 -export([
     hello_header/1,
+    hello_header/2,
     hello/2,
     parse_hello_header/1,
     parse_reply_header/2,
-    parse_msg3_prefix/2,
     reply_ok/1,
     reply_reject/1,
-    msg3_frame/1,
-    prologue/2,
+    confirm_frame/1,
+    prologue/5,
     encode_name/1,
     decode_name/1,
     noise_name/1,
     suite_id/1,
     suite_atom/1,
-    suite_curve/1,
+    suite_key_type/1,
+    suite_pattern/1,
     suite_combo/1,
     combo_suite/2,
     known_combos/0,
     msg1_length/1,
+    msg1_length_for_name/2,
+    msg1_length_range/1,
     msg2_length/1,
-    msg3_length/1,
     known_suites/0,
-    limits/1
+    limits/1,
+    ts_key/2,
+    mac_key/2,
+    encrypt_timestamp/4,
+    decrypt_timestamp/4,
+    mac1/6,
+    verify_mac1/7
 ]).
 
 %% Transport framing (see the TRANSPORT FRAMING section at the bottom).
@@ -64,6 +68,10 @@
     rx_feed/2
 ]).
 
+-ifdef(TEST).
+-export([unpad/2]).
+-endif.
+
 -export_type([
     sender/0,
     receiver/0,
@@ -78,167 +86,189 @@
 ]).
 
 -define(HELLO_MAGIC, <<"NSGT">>).
--define(VERSION, 1).
+-define(VERSION, 2).
 -define(HELLO_HEADER_SIZE, 8).
 -define(MAX_FRAME_LENGTH, 16#ffff).
 -define(MIN_NAME_LENGTH, 3).
 -define(MAX_NAME_LENGTH, 255).
 
--type suite() :: chachapoly_blake2b | aesgcm_sha512 | aesgcm_sha256 | aesgcm_blake2b
-               | aesgcm_sha512_448 | chachapoly_blake2b_448 | aesgcm_blake2b_448
-               | aesgcm_sha512_p384 | chachapoly_blake2b_p384 | aesgcm_blake2b_p384
-               | aesgcm_sha512_p521 | chachapoly_blake2b_p521 | aesgcm_blake2b_p521
-               | aesgcm_sha512_bp384 | chachapoly_blake2b_bp384 | aesgcm_blake2b_bp384
-               | aesgcm_sha512_bp512 | chachapoly_blake2b_bp512 | aesgcm_blake2b_bp512.
+-type suite() :: aesgcm_sha256_25519_mlkem768
+               | chachapoly_blake2s_25519_mlkem768
+               | aesgcm_sha512_448_mlkem1024
+               | chachapoly_blake2b_448_mlkem1024
+               | aesgcm_sha512_p384_mlkem1024
+               | chachapoly_blake2b_p384_mlkem1024.
 
-%% A cipher/hash combination without a curve; the accept list of a responder
-%% is a set of these, applied to the curve of the node's own key.
--type combo() :: chachapoly_blake2b | aesgcm_sha512 | aesgcm_sha256 | aesgcm_blake2b.
+%% A cipher/hash combination without a key type; the accept list of a responder
+%% is a set of these, applied to the key type of the node's own key.
+-type combo() :: aesgcm_sha256 | chachapoly_blake2s
+               | aesgcm_sha512 | chachapoly_blake2b.
 
--type curve() :: noisegate_curves:curve().
+-type key_type() :: noisegate_key_type:key_type().
 
 -spec known_suites() -> [suite()].
 known_suites() ->
-    [chachapoly_blake2b, aesgcm_sha512, aesgcm_sha256, aesgcm_blake2b,
-     aesgcm_sha512_448, chachapoly_blake2b_448, aesgcm_blake2b_448,
-     aesgcm_sha512_p384, chachapoly_blake2b_p384, aesgcm_blake2b_p384,
-     aesgcm_sha512_p521, chachapoly_blake2b_p521, aesgcm_blake2b_p521,
-     aesgcm_sha512_bp384, chachapoly_blake2b_bp384, aesgcm_blake2b_bp384,
-     aesgcm_sha512_bp512, chachapoly_blake2b_bp512, aesgcm_blake2b_bp512].
+    [aesgcm_sha256_25519_mlkem768, chachapoly_blake2s_25519_mlkem768,
+     aesgcm_sha512_448_mlkem1024, chachapoly_blake2b_448_mlkem1024,
+     aesgcm_sha512_p384_mlkem1024, chachapoly_blake2b_p384_mlkem1024].
 
-%% The position in `known_suites()' is the suite ID sent in the hello header;
-%% the IDs are stable and never reused.
--spec suite_id(suite()) -> 1..19.
-suite_id(Suite) ->
-    suite_index(Suite) + 1.
+%% Explicit suite IDs, stable and never reused. All other IDs are rejected.
+-spec suite_id(suite()) -> 1 | 2 | 3 | 4 | 5 | 6.
+suite_id(aesgcm_sha256_25519_mlkem768) -> 1;
+suite_id(chachapoly_blake2s_25519_mlkem768) -> 2;
+suite_id(aesgcm_sha512_448_mlkem1024) -> 3;
+suite_id(chachapoly_blake2b_448_mlkem1024) -> 4;
+suite_id(aesgcm_sha512_p384_mlkem1024) -> 5;
+suite_id(chachapoly_blake2b_p384_mlkem1024) -> 6.
 
--spec suite_atom(1..19) -> suite().
-suite_atom(Id) when Id >= 1, Id =< 19 ->
-    lists:nth(Id, known_suites()).
+-spec suite_atom(1 | 2 | 3 | 4 | 5 | 6) -> suite().
+suite_atom(1) -> aesgcm_sha256_25519_mlkem768;
+suite_atom(2) -> chachapoly_blake2s_25519_mlkem768;
+suite_atom(3) -> aesgcm_sha512_448_mlkem1024;
+suite_atom(4) -> chachapoly_blake2b_448_mlkem1024;
+suite_atom(5) -> aesgcm_sha512_p384_mlkem1024;
+suite_atom(6) -> chachapoly_blake2b_p384_mlkem1024.
 
-suite_index(Suite) ->
-    {Index, _} = lists:foldl(
-                   fun(_S, {_, Found} = Acc) when Found =/= undefined -> Acc;
-                      (S, {I, undefined}) when S =:= Suite -> {I, I};
-                      (_, {I, undefined}) -> {I + 1, undefined}
-                   end, {0, undefined}, known_suites()),
-    Index.
+%% The suite table: `{KeyType, Cipher, Hash, Pattern}' per suite. The key type
+%% tokens are owned by `noisegate_key_type'. All suites use the `hybrid_ik'
+%% pattern.
+-spec suite_spec(suite()) -> {key_type(), herrie_cipher_state:noise_cipher(),
+                              herrie_sym_state:noise_hash(), hybrid_ik}.
+suite_spec(aesgcm_sha256_25519_mlkem768) ->       {{hybrid, dh25519, mlkem768}, 'AESGCM', sha256, hybrid_ik};
+suite_spec(chachapoly_blake2s_25519_mlkem768) ->  {{hybrid, dh25519, mlkem768}, 'ChaChaPoly', blake2s, hybrid_ik};
+suite_spec(aesgcm_sha512_448_mlkem1024) ->        {{hybrid, dh448, mlkem1024}, 'AESGCM', sha512, hybrid_ik};
+suite_spec(chachapoly_blake2b_448_mlkem1024) ->   {{hybrid, dh448, mlkem1024}, 'ChaChaPoly', blake2b, hybrid_ik};
+suite_spec(aesgcm_sha512_p384_mlkem1024) ->       {{hybrid, dhp384, mlkem1024}, 'AESGCM', sha512, hybrid_ik};
+suite_spec(chachapoly_blake2b_p384_mlkem1024) ->  {{hybrid, dhp384, mlkem1024}, 'ChaChaPoly', blake2b, hybrid_ik}.
 
-%% The suite table: `{Curve, Cipher, Hash}' per suite. The curve tokens are
-%% owned by `noisegate_curves'; the curves `448', `P384', `P521', `BP384' and
-%% `BP512' are herrie-specific, they are not standard Noise DH functions.
--spec suite_spec(suite()) -> {curve(), herrie_cipher_state:noise_cipher(),
-                              herrie_sym_state:noise_hash()}.
-suite_spec(chachapoly_blake2b) -> {dh25519, 'ChaChaPoly', blake2b};
-suite_spec(aesgcm_sha512) -> {dh25519, 'AESGCM', sha512};
-suite_spec(aesgcm_sha256) -> {dh25519, 'AESGCM', sha256};
-suite_spec(aesgcm_blake2b) -> {dh25519, 'AESGCM', blake2b};
-suite_spec(aesgcm_sha512_448) -> {dh448, 'AESGCM', sha512};
-suite_spec(chachapoly_blake2b_448) -> {dh448, 'ChaChaPoly', blake2b};
-suite_spec(aesgcm_blake2b_448) -> {dh448, 'AESGCM', blake2b};
-suite_spec(aesgcm_sha512_p384) -> {dhp384, 'AESGCM', sha512};
-suite_spec(chachapoly_blake2b_p384) -> {dhp384, 'ChaChaPoly', blake2b};
-suite_spec(aesgcm_blake2b_p384) -> {dhp384, 'AESGCM', blake2b};
-suite_spec(aesgcm_sha512_p521) -> {dhp521, 'AESGCM', sha512};
-suite_spec(chachapoly_blake2b_p521) -> {dhp521, 'ChaChaPoly', blake2b};
-suite_spec(aesgcm_blake2b_p521) -> {dhp521, 'AESGCM', blake2b};
-suite_spec(aesgcm_sha512_bp384) -> {dhbp384, 'AESGCM', sha512};
-suite_spec(chachapoly_blake2b_bp384) -> {dhbp384, 'ChaChaPoly', blake2b};
-suite_spec(aesgcm_blake2b_bp384) -> {dhbp384, 'AESGCM', blake2b};
-suite_spec(aesgcm_sha512_bp512) -> {dhbp512, 'AESGCM', sha512};
-suite_spec(chachapoly_blake2b_bp512) -> {dhbp512, 'ChaChaPoly', blake2b};
-suite_spec(aesgcm_blake2b_bp512) -> {dhbp512, 'AESGCM', blake2b}.
+-spec suite_key_type(suite()) -> key_type().
+suite_key_type(Suite) ->
+    {KeyType, _, _, _} = suite_spec(Suite),
+    KeyType.
 
--spec suite_curve(suite()) -> curve().
-suite_curve(Suite) ->
-    {Curve, _, _} = suite_spec(Suite),
-    Curve.
+-spec suite_pattern(suite()) -> hybrid_ik.
+suite_pattern(Suite) ->
+    {_, _, _, Pattern} = suite_spec(Suite),
+    Pattern.
 
 -spec known_combos() -> [combo()].
 known_combos() ->
-    [chachapoly_blake2b, aesgcm_sha512, aesgcm_sha256, aesgcm_blake2b].
+    [aesgcm_sha256, chachapoly_blake2s, aesgcm_sha512, chachapoly_blake2b].
 
-%% The cipher/hash combination of a suite, without its curve.
+%% The cipher/hash combination of a suite, without its key type.
 -spec suite_combo(suite()) -> combo().
 suite_combo(Suite) ->
-    {_, Cipher, Hash} = suite_spec(Suite),
+    {_, Cipher, Hash, _} = suite_spec(Suite),
     combo(Cipher, Hash).
 
-combo('ChaChaPoly', blake2b) -> chachapoly_blake2b;
-combo('AESGCM', sha512) -> aesgcm_sha512;
 combo('AESGCM', sha256) -> aesgcm_sha256;
-combo('AESGCM', blake2b) -> aesgcm_blake2b.
+combo('ChaChaPoly', blake2s) -> chachapoly_blake2s;
+combo('AESGCM', sha512) -> aesgcm_sha512;
+combo('ChaChaPoly', blake2b) -> chachapoly_blake2b.
 
-%% The suite of a cipher/hash combination on a given curve. Note that the
-%% `aesgcm_sha256' combination only exists for the 25519 curve. Fails with
-%% `badarg' for a combination that does not exist on the curve.
--spec combo_suite(combo(), curve()) -> suite().
-combo_suite(Combo, Curve) ->
+%% The suite of a cipher/hash combination on a given key type. Fails with
+%% `badarg' for a combination that does not exist on the key type.
+-spec combo_suite(combo(), key_type()) -> suite().
+combo_suite(Combo, KeyType) ->
     {Cipher, Hash} = combo_spec(Combo),
     case [Suite || Suite <- known_suites(),
-                   {C, Ci, Ha} <- [suite_spec(Suite)],
-                   C =:= Curve, Ci =:= Cipher, Ha =:= Hash] of
+                   {C, Ci, Ha, _} <- [suite_spec(Suite)],
+                   C =:= KeyType, Ci =:= Cipher, Ha =:= Hash] of
         [Suite] -> Suite;
         [] -> erlang:error(badarg)
     end.
 
-combo_spec(chachapoly_blake2b) -> {'ChaChaPoly', blake2b};
-combo_spec(aesgcm_sha512) -> {'AESGCM', sha512};
 combo_spec(aesgcm_sha256) -> {'AESGCM', sha256};
-combo_spec(aesgcm_blake2b) -> {'AESGCM', blake2b}.
+combo_spec(chachapoly_blake2s) -> {'ChaChaPoly', blake2s};
+combo_spec(aesgcm_sha512) -> {'AESGCM', sha512};
+combo_spec(chachapoly_blake2b) -> {'ChaChaPoly', blake2b}.
 
 -spec noise_name(suite()) -> binary().
 noise_name(Suite) ->
-    {Curve, Cipher, Hash} = suite_spec(Suite),
-    iolist_to_binary(["Noise_XX_", noisegate_curves:token(Curve), "_",
+    {KeyType, Cipher, Hash, _Pattern} = suite_spec(Suite),
+    iolist_to_binary(["Noise_hybridIK_", noisegate_key_type:token(KeyType), "_",
                       atom_to_list(Cipher), "_", hash_token(Hash)]).
 
-hash_token(blake2b) -> "BLAKE2b";
+hash_token(sha256) -> "SHA256";
 hash_token(sha512) -> "SHA512";
-hash_token(sha256) -> "SHA256".
+hash_token(blake2s) -> "BLAKE2s";
+hash_token(blake2b) -> "BLAKE2b".
 
-%% The empty-payload XX message lengths of a suite: message 1 is the ephemeral
-%% public key, message 2 adds the encrypted responder static key, message 3 the
-%% encrypted initiator static key; each encrypted part carries a 16-byte tag,
-%% the name payload adds its two-byte length prefix.
+%% Message lengths for the hybridIK pattern. D = DH public key length,
+%% K = KEM public key length, C = KEM ciphertext length, N = name length.
+%% Both K and C come from `herrie_kem' for the suite's KEM.
+%%
+%% hybridIK: Msg1 = C + (D + K) + (D + 16) + (K + 16) + (2 + N + 16),
+%%           Msg2 = C + (C + 16) + (D + K) + 16
 -spec msg1_length(suite()) -> pos_integer().
 msg1_length(Suite) ->
-    noisegate_curves:dhpklen(suite_curve(Suite)).
+    msg1_length_for_name(Suite, ?MIN_NAME_LENGTH).
 
--spec msg2_length(suite()) -> {pos_integer(), pos_integer()}.
+%% Message-1 length for a specific node name length. The name is length-prefixed
+%% (2 bytes) and encrypted (16-byte MAC), so the length grows with the name.
+-spec msg1_length_for_name(suite(), pos_integer()) -> pos_integer().
+msg1_length_for_name(Suite, NameLen) ->
+    {KeyType, _, _, hybrid_ik} = suite_spec(Suite),
+    {_, _, KEM} = KeyType,
+    D = noisegate_key_type:dhpklen(KeyType),
+    K = herrie_kem:public_key_len(KEM),
+    C = herrie_kem:ciphertext_len(KEM),
+    C + (D + K) + (D + 16) + (K + 16) + (2 + NameLen + 16).
+
+-spec msg1_length_range(suite()) -> {pos_integer(), pos_integer()}.
+msg1_length_range(Suite) ->
+    {KeyType, _, _, hybrid_ik} = suite_spec(Suite),
+    {_, _, KEM} = KeyType,
+    D = noisegate_key_type:dhpklen(KeyType),
+    K = herrie_kem:public_key_len(KEM),
+    C = herrie_kem:ciphertext_len(KEM),
+    Base = C + (D + K) + (D + 16) + (K + 16) + 16,
+    {Base + 2 + ?MIN_NAME_LENGTH, Base + 2 + ?MAX_NAME_LENGTH}.
+
+-spec msg2_length(suite()) -> pos_integer().
 msg2_length(Suite) ->
-    Base = 2 * msg1_length(Suite) + 32,
-    {Base + 2 + ?MIN_NAME_LENGTH, Base + 2 + ?MAX_NAME_LENGTH}.
+    {KeyType, _, _, hybrid_ik} = suite_spec(Suite),
+    {_, _, KEM} = KeyType,
+    D = noisegate_key_type:dhpklen(KeyType),
+    K = herrie_kem:public_key_len(KEM),
+    C = herrie_kem:ciphertext_len(KEM),
+    C + (C + 16) + (D + K) + 16.
 
--spec msg3_length(suite()) -> {pos_integer(), pos_integer()}.
-msg3_length(Suite) ->
-    Base = msg1_length(Suite) + 32,
-    {Base + 2 + ?MIN_NAME_LENGTH, Base + 2 + ?MAX_NAME_LENGTH}.
-
--spec hello_header(1..19) -> <<_:64>>.
+-spec hello_header(1 | 2 | 3 | 4 | 5 | 6) -> <<_:64>>.
 hello_header(SuiteId) ->
-    _ = suite_atom(SuiteId),
-    <<?HELLO_MAGIC/binary, ?VERSION:8, SuiteId:8, (msg1_length(suite_atom(SuiteId))):16>>.
+    hello_header(SuiteId, msg1_length(suite_atom(SuiteId))).
 
--spec hello(1..19, binary()) -> binary().
+%% Hello header with an explicit message-1 length (for names longer than the
+%% minimum). The length must be within the range for the suite.
+-spec hello_header(1 | 2 | 3 | 4 | 5 | 6, pos_integer()) -> <<_:64>>.
+hello_header(SuiteId, Msg1Len) ->
+    _ = suite_atom(SuiteId),
+    <<?HELLO_MAGIC/binary, ?VERSION:8, SuiteId:8, Msg1Len:16>>.
+
+-spec hello(1 | 2 | 3 | 4 | 5 | 6, binary()) -> binary().
 hello(SuiteId, Msg1) when is_binary(Msg1) ->
-    case byte_size(Msg1) =:= msg1_length(suite_atom(SuiteId)) of
+    Suite = suite_atom(SuiteId),
+    Msg1Len = byte_size(Msg1),
+    {Min, Max} = msg1_length_range(Suite),
+    case Msg1Len >= Min andalso Msg1Len =< Max of
         true ->
-            <<(hello_header(SuiteId))/binary, Msg1/binary>>;
+            <<(hello_header(SuiteId, Msg1Len))/binary, Msg1/binary>>;
         false ->
             erlang:error(bad_msg1_length)
     end.
 
 %% Parses the hello header without deciding acceptance: any known suite id of
 %% this version is returned with its message-1 length, so the caller can apply
-%% the curve and accept-list rules before reading any handshake message.
+%% the key type and accept-list rules before reading any handshake message.
 %% Suite ids outside the known range are a protocol-level `{reject, 2}'.
 -spec parse_hello_header(binary()) ->
           {ok, suite(), pos_integer()} | {reject, 1} | {reject, 2} | {error, bad_hello_header}.
 parse_hello_header(<<"NSGT", ?VERSION:8, SuiteId:8, Msg1Len:16>>)
-  when SuiteId >= 1 andalso SuiteId =< 19 ->
+  when SuiteId =:= 1; SuiteId =:= 2; SuiteId =:= 3;
+       SuiteId =:= 4; SuiteId =:= 5; SuiteId =:= 6 ->
     Suite = suite_atom(SuiteId),
-    case Msg1Len =:= msg1_length(Suite) of
+    {Min, Max} = msg1_length_range(Suite),
+    case Msg1Len >= Min andalso Msg1Len =< Max of
         true ->
             {ok, Suite, Msg1Len};
         false ->
@@ -260,8 +290,8 @@ parse_hello_header(_) ->
           {ok, 1..16#ffff} |
           {error, unsupported_version | unsupported_suite | bad_reply_header}.
 parse_reply_header(<<"NSGT", ?VERSION:8, 0:8, Msg2Len:16>>, Suite) ->
-    {Min, Max} = msg2_length(Suite),
-    case Msg2Len >= Min andalso Msg2Len =< Max of
+    Expected = msg2_length(Suite),
+    case Msg2Len =:= Expected of
         true -> {ok, Msg2Len};
         false -> {error, bad_reply_header}
     end;
@@ -274,18 +304,7 @@ parse_reply_header(<<"NSGT", ?VERSION:8, Status:8, 0:16>>, _Suite)
 parse_reply_header(_, _) ->
     {error, bad_reply_header}.
 
-%% Parses the two-byte message-3 length prefix, requiring the length to fit the
-%% message-3 bounds of `Suite`.
--spec parse_msg3_prefix(binary(), suite()) -> {ok, 1..16#ffff} | {error, bad_msg3_length}.
-parse_msg3_prefix(<<Len:16>>, Suite) ->
-    {Min, Max} = msg3_length(Suite),
-    case Len >= Min andalso Len =< Max of
-        true -> {ok, Len};
-        false -> {error, bad_msg3_length}
-    end;
-parse_msg3_prefix(_, _) ->
-    {error, bad_msg3_length}.
-
+%% Flight 2: responder to initiator, empty Noise payload.
 -spec reply_ok(binary()) -> binary().
 reply_ok(Msg2) when is_binary(Msg2), byte_size(Msg2) =< ?MAX_FRAME_LENGTH ->
     <<?HELLO_MAGIC/binary, ?VERSION:8, 0:8, (byte_size(Msg2)):16, Msg2/binary>>.
@@ -294,15 +313,18 @@ reply_ok(Msg2) when is_binary(Msg2), byte_size(Msg2) =< ?MAX_FRAME_LENGTH ->
 reply_reject(Status) when Status =:= 1; Status =:= 2 ->
     <<?HELLO_MAGIC/binary, ?VERSION:8, Status:8, 0:16>>.
 
--spec msg3_frame(binary()) -> binary().
-msg3_frame(Msg3) when is_binary(Msg3), byte_size(Msg3) =< ?MAX_FRAME_LENGTH ->
-    <<(byte_size(Msg3)):16, Msg3/binary>>.
+%% Flight 3: key confirmation. `<<16:16, Tag:16/binary>>' where Tag is the
+%% encryption of <<"noisegate/2 confirm">> with empty payload.
+-spec confirm_frame(binary()) -> binary().
+confirm_frame(Tag) when is_binary(Tag), byte_size(Tag) =:= 16 ->
+    <<16:16, Tag/binary>>.
 
--spec prologue(binary(), binary()) -> binary().
-prologue(<<_:?HELLO_HEADER_SIZE/binary>> = HelloHeader, Target)
+-spec prologue(binary(), binary(), binary(), binary(), integer()) -> binary().
+prologue(<<_:?HELLO_HEADER_SIZE/binary>> = Header, Nonce, EncTimestamp, Target, SuiteId)
   when is_binary(Target),
        byte_size(Target) >= ?MIN_NAME_LENGTH, byte_size(Target) =< ?MAX_NAME_LENGTH ->
-    <<"noisegate/1", 0, HelloHeader/binary, (byte_size(Target)):16, Target/binary>>.
+    <<"noisegate/2", 0, Header/binary, Nonce/binary, EncTimestamp/binary,
+      (byte_size(Target)):16, Target/binary, SuiteId:8>>.
 
 -spec encode_name(binary()) -> binary().
 encode_name(Name)  when is_binary(Name),
@@ -321,19 +343,66 @@ decode_name(<<Len:16, Name:Len/binary>>) ->
 decode_name(_) ->
     {error, bad_payload}.
 
-%% Empty-payload XX message lengths per suite; the name payload is encrypted
-%% in messages 2 and 3, adding its two-byte length and name bytes.
+%%
+%% Timestamp encryption and Mac1 (section 6.1 of the work description).
+%% Follows WireGuard's mac1: a hash of the recipient's public key is used as
+%% the key for a MAC over the message. The timestamp is XORed with a mask
+%% derived from the responder's public key and the fresh nonce.
+%%
+
+-define(TS_KEY_INFO, <<"noisegate/2 timestamp">>).
+-define(MAC_KEY_INFO, <<"noisegate/2 mac1">>).
+
+%% Derive the timestamp key from the responder's public key.
+-spec ts_key(integer(), binary()) -> binary().
+ts_key(SuiteId, ResponderPublicKey) ->
+    crypto:hash(sha256, <<?TS_KEY_INFO/binary, 0, SuiteId:8, ResponderPublicKey/binary>>).
+
+%% Derive the Mac1 key from the responder's public key.
+-spec mac_key(integer(), binary()) -> binary().
+mac_key(SuiteId, ResponderPublicKey) ->
+    crypto:hash(sha256, <<?MAC_KEY_INFO/binary, 0, SuiteId:8, ResponderPublicKey/binary>>).
+
+%% Encrypt the timestamp: XOR with a mask derived from HMAC-SHA256(TsKey, Nonce).
+-spec encrypt_timestamp(integer(), binary(), binary(), integer()) -> binary().
+encrypt_timestamp(SuiteId, ResponderPublicKey, Nonce, Timestamp) ->
+    TsKey = ts_key(SuiteId, ResponderPublicKey),
+    Mask = binary:part(crypto:mac(hmac, sha256, TsKey, Nonce), 0, 8),
+    crypto:exor(<<Timestamp:64>>, Mask).
+
+%% Compute Mac1 over the flight-1 fields.
+-spec mac1(integer(), binary(), binary(), binary(), binary(), binary()) -> binary().
+mac1(SuiteId, ResponderPublicKey, Header, Nonce, EncTimestamp, Msg1) ->
+    MacKey = mac_key(SuiteId, ResponderPublicKey),
+    Data = <<Header/binary, Nonce/binary, EncTimestamp/binary, Msg1/binary>>,
+    binary:part(crypto:mac(hmac, sha256, MacKey, Data), 0, 16).
+
+%% Verify Mac1 with constant-time comparison.
+-spec verify_mac1(integer(), binary(), binary(), binary(), binary(), binary(), binary()) -> boolean().
+verify_mac1(SuiteId, ResponderPublicKey, Header, Nonce, EncTimestamp, Msg1, Mac1) ->
+    Expected = mac1(SuiteId, ResponderPublicKey, Header, Nonce, EncTimestamp, Msg1),
+    crypto:hash_equals(Expected, Mac1).
+
+%% Decrypt the timestamp.
+-spec decrypt_timestamp(integer(), binary(), binary(), binary()) -> integer().
+decrypt_timestamp(SuiteId, ResponderPublicKey, Nonce, EncTimestamp) ->
+    TsKey = ts_key(SuiteId, ResponderPublicKey),
+    Mask = binary:part(crypto:mac(hmac, sha256, TsKey, Nonce), 0, 8),
+    <<Timestamp:64>> = crypto:exor(EncTimestamp, Mask),
+    Timestamp.
+
+%% Per-suite length limits for the version 2 wire format.
 -spec limits(suite()) -> map().
 limits(Suite) ->
-    {Msg2Min, Msg2Max} = msg2_length(Suite),
-    {Msg3Min, Msg3Max} = msg3_length(Suite),
-    Msg1Len = msg1_length(Suite),
+    {Msg1Min, Msg1Max} = msg1_length_range(Suite),
+    Msg2Len = msg2_length(Suite),
     #{hello_header_bytes => ?HELLO_HEADER_SIZE,
       min_name_length => ?MIN_NAME_LENGTH,
       max_name_length => ?MAX_NAME_LENGTH,
-      msg1_length => {Msg1Len, Msg1Len},
-      msg2_length => {Msg2Min, Msg2Max},
-      msg3_length => {Msg3Min, Msg3Max}}.
+      msg1_length => {Msg1Min, Msg1Max},
+      msg2_length => {Msg2Len, Msg2Len},
+      confirm_length => 18,
+      pattern => suite_pattern(Suite)}.
 
 %%% ==================================================================
 %%% TRANSPORT FRAMING
@@ -377,14 +446,14 @@ limits(Suite) ->
 %% Frame format (all integers big-endian):
 %%
 %%   wire:       <<CipherLen:16, Ciphertext:CipherLen/binary>>, 17..65535
-%%   plaintext:  <<Flags:8, Rest/binary>>   (Rest = Payload, or when `pad` is
+%%   plaintext:  <<Flags:8, Rest/binary>>   (Rest = Payload, or when `pad' is
 %%               set <<PadLen:16, Payload/binary, 0:PadLen/unit:8>>)
 %%   AEAD:       the 2-byte length prefix is the associated data, so a
 %%               tampered prefix is a decrypt_failed instead of a desync.
 %%   Flags:      bit 0 last, 1 tick, 2 comp, 3 pad, 4 rekey, 5-7 reserved (0).
 %%
 %% Future idea (NOT implemented): reserved bits 5-7 could be redefined as a
-%% `stream` flag whose payload starts with a stream id, to multiplex several
+%% `stream' flag whose payload starts with a stream id, to multiplex several
 %% dist packet streams and let ticks/small packets overtake a big one. Today a
 %% receiver closes on any reserved bit, so it needs a new protocol version.
 %%
@@ -491,7 +560,7 @@ limits(Suite) ->
 %% | `padding`     | `none`, `{bucket, N}`, `{fixed, N}`           | `"none"`, `"bucket:512"`, `"fixed:4096"` | `{bucket, 1400}` |
 %% | `compression` | `none`, `{zlib, MinSize}`                     | `"none"`, `"zlib:256"`       | `none`           |
 %% | `rekey_after` | `never` or list of `{frames,N}`/`{bytes,B}`/`{ms,T}` | `"never"`, `"bytes:1073741824,ms:3600000"` | `[{bytes, 1073741824}]` |
-%% | `clock`       | `fun(() -> integer())` in ms (Opts only, for tests) | -                      | monotonic time   |
+%% | `clock`       | `fun(() -> integer())` in ms (Opts only, for tests) | -      | monotonic time   |
 %% 
 %% With padding the usable chunk size shrinks so that every frame fits: for
 %% `{fixed, N}` a chunk is at most `N - 3` bytes, for `{bucket, N}` at most
@@ -509,9 +578,9 @@ sender_policy(Layers) ->
         throw:{invalid_setting, _, _, _} = Error -> {error, Error}
     end.
 
-%% Validates receiver settings and fills in defaults (see `sender_policy/1` for
+%% Validates receiver settings and fills in defaults (see `sender_policy/1' for
 %% the layering).
-%% 
+%%
 %% | Key                       | Native / string                   | Default    |
 %% |---------------------------|-----------------------------------|------------|
 %% | `max_packet`              | positive integer                  | `67108864` |
@@ -558,7 +627,7 @@ parse_padding({fixed, N})
 parse_padding(V)
   when is_list(V); is_binary(V) ->
     case string:split(to_string(V), ":") of
-        ["none"] -> {ok, none};
+        ["none"] -> parse_padding(none);
         ["bucket", N] -> parse_padding({bucket, to_int(N)});
         ["fixed", N] -> parse_padding({fixed, to_int(N)});
         _ -> padding_error()
@@ -577,7 +646,7 @@ parse_compression({zlib, N})
 parse_compression(V)
   when is_list(V); is_binary(V) ->
     case string:split(to_string(V), ":") of
-        ["none"] -> {ok, none};
+        ["none"] -> parse_compression(none);
         ["zlib", N] -> parse_compression({zlib, to_int(N)});
         _ -> compression_error()
     end;
@@ -662,8 +731,8 @@ parse_bool(_) ->
 
 %% Creates a sender around the transmit cipher state of a finished handshake.
 %% 
-%% `Policy` is a settings map as accepted by `sender_policy/1` (an already
-%% validated policy is accepted too). Raises `badarg` for an invalid policy or a
+%% `Policy' is a settings map as accepted by `sender_policy/1' (an already
+%% validated policy is accepted too). Raises `badarg' for an invalid policy or a
 %% cipher state without a key.
 -spec new_sender(herrie_cipher_state:state(), map()) -> sender().
 new_sender(CS, Policy) when is_map(Policy) ->
@@ -686,7 +755,7 @@ new_sender(CS, Policy) when is_map(Policy) ->
         clock = Clock,
         t0 = Clock()}.
 
-%% Smallest configured limit of a kind; the atom `infinity` is greater than any
+%% Smallest configured limit of a kind; the atom `infinity' is greater than any
 %% integer in term order, so comparing against it is always false.
 limit(_Kind, never) ->
     infinity;
@@ -694,7 +763,7 @@ limit(Kind, Limits) ->
     lists:min([infinity | [N || {K, N} <- Limits, K =:= Kind]]).
 
 %% Creates a receiver around the receive cipher state of a finished handshake.
-%% `Policy` is a settings map as accepted by `receiver_policy/1`.
+%% `Policy' is a settings map as accepted by `receiver_policy/1'.
 -spec new_receiver(herrie_cipher_state:state(), map()) -> receiver().
 new_receiver(CS, Policy) when is_map(Policy) ->
     ok = check_keyed(CS),
@@ -733,7 +802,7 @@ tx_start(#tx{ compression = none }=Tx) ->
     Tx.
 
 %% Starts sending one dist packet. Packets are never empty (an empty dist packet
-%% is a tick, use `tx_tick/1`); an empty packet raises `badarg`.
+%% is a tick, use `tx_tick/1'); an empty packet raises `badarg'.
 -spec tx_packet(iodata()) -> pending().
 tx_packet(Packet) ->
     case iolist_size(Packet) of
@@ -742,10 +811,10 @@ tx_packet(Packet) ->
     end.
 
 %% Produces one frame of the packet. The caller may do other work (including
-%% `tx_tick/1`) between calls, but must put the frames of one packet on the wire
+%% `tx_tick/1') between calls, but must put the frames of one packet on the wire
 %% contiguously and finish a packet before starting the next. The frame of the
-%% final chunk carries the `last` flag. A frame carries the `rekey` flag when one
-%% of the `rekey_after` limits has been reached; the returned sender then already
+%% final chunk carries the `last' flag. A frame carries the `rekey' flag when one
+%% of the `rekey_after' limits has been reached; the returned sender then already
 %% uses the new key.
 -spec tx_next(sender(), pending()) ->
           {iolist(), sender(), more, pending()} | {iolist(), sender(), done}.
@@ -809,6 +878,13 @@ compress(Z, Chunk, ChunkSize, Flags) ->
         false -> {Flags, Chunk}
     end.
 
+%% Decompression is intentionally not memory-bounded during inflation.
+%% Erlang distribution assumes fully trusted peers: an authorized peer can
+%% execute arbitrary code on this node and exhaust its resources directly.
+%% Protecting against malicious decompression bombs would therefore add
+%% complexity without providing a meaningful additional security boundary.
+%% The decompressed size is checked afterwards to enforce the wire protocol
+%% limit and reject malformed frames.
 deflate_raw(Z, Data) ->
     ok = zlib:deflateReset(Z),
     zlib:deflate(Z, Data, finish).
@@ -867,23 +943,23 @@ rx_start(#rx{accept_compression = false}=Rx) ->
 
 %% Feeds received bytes (any split of the byte stream) to the receiver.
 %%
-%% Returns the events completed by these bytes in order: `{packet, Iodata}` for
-%% each fully reassembled dist packet (pass it to one `dist_ctrl_put_data/2`
-%% call) and `tick`. Partial frames are buffered. Ticks may arrive between the
+%% Returns the events completed by these bytes in order: `{packet, Iodata}' for
+%% each fully reassembled dist packet (pass it to one `dist_ctrl_put_data/2'
+%% call) and `tick'. Partial frames are buffered. Ticks may arrive between the
 %% frames of a packet.
 %% 
-%% On any violation it returns `{error, Reason, Dead}`; the connection must then
-%% be closed. `Dead` refuses all further input with the same error (events decoded
+%% On any violation it returns `{error, Reason, Dead}'; the connection must then
+%% be closed. `Dead' refuses all further input with the same error (events decoded
 %% earlier in the same call are dropped). The state before the failing call must
 %% not be reused either: its cipher state is behind.
 %% 
-%% `Reason`: `decrypt_failed` (bad tag, key or tampering), `bad_length` (cipher
-%% length below 17, or a data frame without payload), `reserved_flags`,
-%% `tick_with_payload` (also a tick with `last` or `comp`), `bad_padding` (PadLen
-%% too large or nonzero padding bytes), `compression_not_accepted`,
-%% `bad_compression` (invalid deflate data, or more than 65518 bytes inflated),
-%% `packet_too_large` (checked after every frame, while reassembling),
-%% `rekey_required` (`max_bytes_without_rekey` exceeded) and `rekey_unsupported`.
+%% `Reason': `decrypt_failed' (bad tag, key or tampering), `bad_length' (cipher
+%% length below 17, or a data frame without payload), `reserved_flags',
+%% `tick_with_payload' (also a tick with `last' or `comp'), `bad_padding' (PadLen
+%% too large or nonzero padding bytes), `compression_not_accepted',
+%% `bad_compression' (invalid deflate data, or more than 65518 bytes inflated),
+%% `packet_too_large' (checked after every frame, while reassembling),
+%% `rekey_required' (`max_bytes_without_rekey' exceeded) and `rekey_unsupported'.
 -spec rx_feed(receiver(), binary()) ->
           {ok, [rx_event()], receiver()} | {error, rx_error(), receiver()}.
 rx_feed(#rx{dead = {true, Reason}} = R, Bytes) when is_binary(Bytes) ->
@@ -940,9 +1016,6 @@ rx_fail(R, Reason) ->
     {error, Reason, R#rx{dead = {true, Reason}, buf = [], buf_size = 0,
                          expected = undefined, acc = [], acc_size = 0}}.
 
-%%
-rx_frame(#rx{max_bytes = Max, since = Since}, Len, _) when Max =/= infinity, Since + Len > Max ->
-    {error, rekey_required};
 rx_frame(#rx{cs = CS} = R, Len, Cipher) ->
     case herrie_cipher_state:decrypt_with_ad(CS, <<Len:16>>, Cipher) of
         {ok, CS1, <<Flags, Rest/binary>>} ->
@@ -1004,13 +1077,16 @@ rx_data(#rx{acc = Acc, acc_size = Size, max_packet = Max} = R, Flags, Chunk, Chu
             {ok, none, R#rx{acc = [Chunk | Acc], acc_size = Size1}}
     end.
 
-%
-rx_rekey(R, _Len, Flags, Ev) when Flags band ?F_REKEY =/= 0 ->
-    CS = herrie_cipher_state:rekey(R#rx.cs),
-    {ok, Ev, R#rx{cs = CS, since = 0}};
-rx_rekey(#rx{since = Since} = R, Len, _Flags, Ev) ->
-    {ok, Ev, R#rx{since = Since + Len}}.
-
+rx_rekey(#rx{since = Since, max_bytes = Max} = R, Len, Flags, Ev) ->
+    case Flags band ?F_REKEY =/= 0 of
+        true ->
+            CS = herrie_cipher_state:rekey(R#rx.cs),
+            {ok, Ev, R#rx{cs = CS, since = 0}};
+        false when Max =:= infinity; Since + Len =< Max ->
+            {ok, Ev, R#rx{since = Since + Len}};
+        false ->
+            {error, rekey_required}
+    end.
 %%
 %% Helpers
 %%

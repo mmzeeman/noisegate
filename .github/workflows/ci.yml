@@ -10,13 +10,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        otp: ["27", "28", "29"]
+        otp: ["28", "29"]
     steps:
       - uses: actions/checkout@v4
       - uses: erlef/setup-beam@v1
         with:
           otp-version: ${{ matrix.otp }}
           rebar3-version: "3"
+      - name: Verify ML-KEM support
+        run: |
+          erl -noshell -eval 'case crypto:supports(kems) of [] -> halt(1); Kems -> io:format("KEMs: ~p~n", [Kems]) end, halt().'
       - run: rebar3 eunit
       - run: rebar3 ct
       - run: rebar3 dialyzer

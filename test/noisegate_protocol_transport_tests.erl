@@ -5,9 +5,10 @@
 -include_lib("eunit/include/eunit.hrl").
 
 -define(P, noisegate_protocol).
--define(CHACHA, "Noise_XX_25519_ChaChaPoly_BLAKE2b").
--define(AESGCM, "Noise_XX_25519_AESGCM_SHA512").
+-define(CHACHA, "Noise_hybridIK_25519+MLKEM768_ChaChaPoly_BLAKE2s").
+-define(AESGCM, "Noise_hybridIK_25519+MLKEM768_AESGCM_SHA256").
 -define(SUITES, [?CHACHA, ?AESGCM]).
+-define(KEY_TYPE, {hybrid, dh25519, mlkem768}).
 
 -define(LAST, 1).
 -define(TICK, 2).
@@ -22,9 +23,11 @@
 %% Returns the transmit cipher state of the initiator and the receive cipher
 %% state of the responder: a one directional channel.
 handshake(Name) ->
-    Opts = fun() -> [{noise, Name}, {s, herrie_keypair:new(dh25519)}] end,
-    {ok, I} = herrie:handshake(Opts(), initiator),
-    {ok, R} = herrie:handshake(Opts(), responder),
+    IStatic = herrie_keypair:new(?KEY_TYPE),
+    RStatic = herrie_keypair:new(?KEY_TYPE),
+    RPub = herrie_keypair:pubkey(RStatic),
+    {ok, I} = herrie:handshake([{noise, Name}, {s, IStatic}, {rs, RPub}], initiator),
+    {ok, R} = herrie:handshake([{noise, Name}, {s, RStatic}], responder),
     hs_run(I, R).
 
 hs_run(I, R) ->
