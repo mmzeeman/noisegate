@@ -529,7 +529,7 @@ both to the container through volume mounts:
       name: noisegate-identity
     stringData:
       id_noise: |
-        noisegate-secret 448 <base64 private identity key>
+        noisegate-secret 25519+MLKEM768 <base64 private identity key>
     ---
     apiVersion: v1
     kind: Secret
