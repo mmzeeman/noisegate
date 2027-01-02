@@ -21,6 +21,16 @@
 
 -export([parse/0, parse/1, read_optfile/1]).
 
+%% Every setting an optfile may contain. Any other key fails the load, so that
+%% a typo cannot silently leave a setting at its default.
+-define(CARRIER_KEYS, [handshake_timeout_ms, send_timeout_ms, max_pending,
+                       clock_skew_ms, replay_cache_max, suite, accept_suites]).
+-define(KEY_OPTION_KEYS, [dir, key_file, generate, authorized_dirs,
+                          authorized_keys]).
+-define(POLICY_KEYS, [chunk_size, padding, compression, rekey_after,
+                      max_packet, accept_compression,
+                      max_bytes_without_rekey]).
+
 -spec parse() -> {ok, map()} | {error, term()}.
 parse() ->
     parse(#{}).
@@ -94,11 +104,10 @@ carrier_values(File) ->
     end.
 
 key_option_settings(File) ->
-    pick(File, [dir, key_file, generate, authorized_dirs, authorized_keys]).
+    pick(File, ?KEY_OPTION_KEYS).
 
 policy_settings(File) ->
-    pick(File, [chunk_size, padding, compression, rekey_after, max_packet,
-                accept_compression, max_bytes_without_rekey]).
+    pick(File, ?POLICY_KEYS).
 
 pick(File, Keys) ->
     #{Key => Value || Key <- Keys, {ok, Value} <- [maps:find(atom_to_list(Key), File)]}.
@@ -323,19 +332,30 @@ file_settings([], _Path, Acc) ->
 file_settings([{Key, Value} | Rest], Path, Acc) ->
     case file_key(Key) of
         {ok, StringKey} ->
-            case expand_env(Value) of
-                {ok, Expanded} ->
-                    file_settings(Rest, Path, Acc#{StringKey => Expanded});
-                missing ->
-                    file_settings(Rest, Path, Acc);
-                {error, Why} ->
-                    {error, {bad_optfile, Path, Why}}
+            %% Check the name before expanding the value: an unset {env, _}
+            %% value would otherwise drop a misspelled key without a trace.
+            case known_key(StringKey) of
+                true ->
+                    case expand_env(Value) of
+                        {ok, Expanded} ->
+                            file_settings(Rest, Path, Acc#{StringKey => Expanded});
+                        missing ->
+                            file_settings(Rest, Path, Acc);
+                        {error, Why} ->
+                            {error, {bad_optfile, Path, Why}}
+                    end;
+                false ->
+                    {error, {bad_optfile, Path, {unknown_key, Key}}}
             end;
         error ->
             {error, {bad_optfile, Path, {invalid_key, Key}}}
     end;
 file_settings([Term | _], Path, _Acc) ->
     {error, {bad_optfile, Path, {invalid_term, Term}}}.
+
+known_key(Name) ->
+    lists:any(fun(Key) -> atom_to_list(Key) =:= Name end,
+              ?CARRIER_KEYS ++ ?KEY_OPTION_KEYS ++ ?POLICY_KEYS).
 
 file_key(Key) when is_atom(Key) ->
     {ok, atom_to_list(Key)};

@@ -58,6 +58,17 @@ invalid_accept_suites_test() ->
                       noisegate_settings:parse(#{optfile => Path}))
      end) || Form <- Forms].
 
+unknown_key_fails_test() ->
+    without_env("NOISEGATE_TEST_UNSET", fun() ->
+        Cases = [{"{accept_suite, chachapoly_blake2s}.", accept_suite},
+                 {"{\"max_pendng\", 10}.", "max_pendng"},
+                 {"{chunk_sise, {env, \"NOISEGATE_TEST_UNSET\"}}.", chunk_sise}],
+        [with_file(Content ++ "\n", fun(Path) ->
+             ?assertEqual({error, {bad_optfile, Path, {unknown_key, Key}}},
+                          noisegate_settings:parse(#{optfile => Path}))
+         end) || {Content, Key} <- Cases]
+    end).
+
 optfile_selection_test_() ->
     [{"parse(#{optfile => Path}) reads the file",
       fun() ->

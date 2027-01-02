@@ -379,7 +379,8 @@ or with the environment variable:
 
     NOISEGATE_OPTFILE=/etc/noisegate/noisegate.cfg
 
-A missing or unreadable file, or a malformed term, fails distribution
+A missing or unreadable file, a malformed term, or an unknown setting name
+(such as a typo) fails distribution
 startup; `%` starts a comment. The file is read through
 `erl_prim_loader:read_file/1`, like `-ssl_dist_optfile`, so it can also come
 from a code archive or a custom boot-time loader. Unlike
