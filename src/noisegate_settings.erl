@@ -147,27 +147,32 @@ parse_accept_suites(undefined, Suite) ->
 parse_accept_suites(Value, _Suite) ->
     parse_suites(Value).
 
-parse_suites(Value) when is_list(Value), Value =/= [], is_atom(hd(Value)) ->
-    case lists:all(fun(Combo) -> combo_atom(Combo) =/= error end, Value) of
-        true ->
-            {ok, Value};
-        false ->
-            invalid_suites(Value)
-    end;
+%% A comma-separated string or binary, or a list whose items are atoms,
+%% strings or binaries. A list starting with an integer is a plain string.
+parse_suites(Value) when is_list(Value), Value =/= [], not is_integer(hd(Value)) ->
+    collect_combos([suite_item(Item) || Item <- Value], Value);
 parse_suites(Value) when is_list(Value); is_binary(Value) ->
     Names = [string:trim(Name) || Name <- string:split(to_list(Value), ",", all)],
-    case Names =/= [] andalso lists:all(fun(Name) -> Name =/= "" end, Names) of
-        true ->
-            case [Combo || Name <- Names, {ok, Combo} <- [combo_atom(Name)]] of
-                Combos when length(Combos) =:= length(Names) ->
-                    {ok, Combos};
-                _ ->
-                    invalid_suites(Value)
-            end;
-        false -> invalid_suites(Value)
-    end;
+    collect_combos([combo_atom(Name) || Name <- Names], Value);
 parse_suites(Value) ->
     invalid_suites(Value).
+
+%% One item of an accept list; a string item may itself be comma-separated.
+suite_item(Item) when is_atom(Item) ->
+    combo_atom(Item);
+suite_item(Item) when is_binary(Item); is_list(Item), is_integer(hd(Item)) ->
+    parse_suites(Item);
+suite_item(_) ->
+    error.
+
+%% Results are `{ok, Combo}', `{ok, Combos}' or an error; any error rejects
+%% the whole value.
+collect_combos(Results, Value) ->
+    Combos = [Combo || {ok, Combo} <- Results],
+    case length(Combos) =:= length(Results) of
+        true -> {ok, lists:flatten(Combos)};
+        false -> invalid_suites(Value)
+    end.
 
 %% Accepts a suite atom or its name as a string or binary. The names are
 %% looked up without creating atoms.
@@ -210,7 +215,8 @@ allowed_suites() ->
 invalid_suites(Value) ->
     {error, {invalid_setting, accept_suites, Value,
              "comma-separated cipher/hash combinations: " ++
-                 lists:join(", ", [atom_to_list(C) || C <- noisegate_protocol:known_combos()])}}.
+                 lists:concat(lists:join(", ", noisegate_protocol:known_combos()))}}.
+
 to_list(Value) when is_binary(Value) ->
     unicode:characters_to_list(Value);
 to_list(Value) when is_list(Value) ->

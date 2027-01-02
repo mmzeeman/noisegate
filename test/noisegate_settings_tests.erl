@@ -35,6 +35,29 @@ invalid_positive_setting_names_allowed_values_test() ->
                      noisegate_settings:parse(#{optfile => Path}))
     end).
 
+accept_suites_forms_test() ->
+    Both = [aesgcm_sha256, chachapoly_blake2s],
+    Forms = ["[aesgcm_sha256, chachapoly_blake2s]",
+             "[\"aesgcm_sha256\", \"chachapoly_blake2s\"]",
+             "[<<\"aesgcm_sha256\">>, chachapoly_blake2s]",
+             "[\"aesgcm_sha256, chachapoly_blake2s\"]",
+             "\"aesgcm_sha256, chachapoly_blake2s\"",
+             "<<\"aesgcm_sha256,chachapoly_blake2s\">>"],
+    [with_file("{accept_suites, " ++ Form ++ "}.\n", fun(Path) ->
+         {ok, Settings} = noisegate_settings:parse(#{optfile => Path}),
+         ?assertEqual({Form, Both}, {Form, maps:get(accept_suites, Settings)})
+     end) || Form <- Forms].
+
+invalid_accept_suites_test() ->
+    Allowed = "comma-separated cipher/hash combinations: aesgcm_sha256, "
+              "chachapoly_blake2s, aesgcm_sha512, chachapoly_blake2b",
+    Forms = ["[]", "\"\"", "[foo]", "[\"aesgcm_sha256\", \"foo\"]",
+             "[aesgcm_sha256, 1.5]", "[[]]", "42"],
+    [with_file("{accept_suites, " ++ Form ++ "}.\n", fun(Path) ->
+         ?assertMatch({error, {invalid_setting, accept_suites, _, Allowed}},
+                      noisegate_settings:parse(#{optfile => Path}))
+     end) || Form <- Forms].
+
 optfile_selection_test_() ->
     [{"parse(#{optfile => Path}) reads the file",
       fun() ->
