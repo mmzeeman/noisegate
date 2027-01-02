@@ -446,8 +446,8 @@ key type:
 A text value holds one entry line per key:
 
     {authorized_keys,
-     "noisegate-25519+MLKEM768 pWEtzDwNCbr6YlNjYNPIh931+jJTcN7GY5RZI0danWA= alice@alice.example.com\n"
-     "noisegate-25519+MLKEM768 gNpF3uHlBFLX8TKhZYmJBfMotlbNUfXTbcifHD7stVc= bob@bob.example.com\n"}.
+     "noisegate-25519+MLKEM768 <alice-base64-hybrid-public-key> alice@alice.example.com\n"
+     "noisegate-25519+MLKEM768 <bob-base64-hybrid-public-key> bob@bob.example.com\n"}.
 
 The entries are checked on every handshake, exactly like `authorized.d`
 files: a peer whose announced name and key do not match an entry is
