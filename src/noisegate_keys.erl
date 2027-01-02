@@ -647,7 +647,7 @@ valid_part(<<$., _/binary>>) -> false;
 valid_part(Part) -> valid_chars(Part).
 
 valid_chars(<<>>) -> true;
-valid_chars(<<"..", _>>) -> false;
+valid_chars(<<"..", _/binary>>) -> false;
 valid_chars(<<C, Rest/binary>>) when C >= $a, C =< $z;
                                      C >= $A, C =< $Z;
                                      C >= $0, C =< $9;
