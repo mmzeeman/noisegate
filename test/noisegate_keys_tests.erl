@@ -366,7 +366,8 @@ watch(Dir, Parent, Loose) ->
                 Bad = [N || N <- Names, lists:prefix(".noisegate-tmp-", N),
                             case file:read_link_info(filename:join(Dir, N)) of
                                 {ok, #file_info{size = S, mode = M}} ->
-                                    S > 0 andalso (M band 8#077) =/= 0;
+                                    S > 0 andalso (M band 8#077) =/= 0
+                                        andalso holds_secret(filename:join(Dir, N));
                                 _ -> false
                             end],
                 watch(Dir, Parent, Bad ++ Loose);
@@ -379,6 +380,15 @@ watch(Dir, Parent, Loose) ->
             {error, Reason} ->
                 exit({watch_list_dir, Reason})
         end
+    end.
+
+%% The public `.pub' copy goes through the same temp file naming and is meant to
+%% be 0644, so only a loose temp file holding the secret counts. A file that is
+%% gone by the time it is read is not reported.
+holds_secret(Path) ->
+    case file:read_file(Path) of
+        {ok, <<"noisegate-secret ", _/binary>>} -> true;
+        _ -> false
     end.
 
 %%% Node names
