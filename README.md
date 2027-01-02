@@ -537,8 +537,8 @@ both to the container through volume mounts:
       name: noisegate-authorized-keys
     stringData:
       authorized_keys: |
-        noisegate-448 pWEtzDwNCbr6YlNjYNPIh931+jJTcN7GY5RZI0danWA= alice@alice.default.svc.cluster.local
-        noisegate-448 gNpF3uHlBFLX8TKhZYmJBfMotlbNUfXTbcifHD7stVc= bob@bob.default.svc.cluster.local
+        noisegate-25519+MLKEM768 <base64 Alice hybrid public key> alice@alice.default.svc.cluster.local
+        noisegate-25519+MLKEM768 <base64 Bob hybrid public key> bob@bob.default.svc.cluster.local
 
 The pod mounts the ConfigMap at `/etc/noisegate`, the identity Secret at
 `/var/lib/noisegate`, and the authorized-keys Secret at
