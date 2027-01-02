@@ -438,9 +438,9 @@ Text entries are entry lines
 key type:
 
     {authorized_keys, [
-        {"25519+MLKEM768", "pWEtzDwNCbr6YlNjYNPIh931+jJTcN7GY5RZI0danWA=", "alice@alice.example.com"},
-        {"25519+MLKEM768", "gNpF3uHlBFLX8TKhZYmJBfMotlbNUfXTbcifHD7stVc=", "bob@bob.example.com"},
-        {"P384+MLKEM1024",  "SJ8sst+8jB7Ttw3qL1MT7woLCb17Xba6ZQ2s8Oh+2VU=", "carol@carol.example.com"}
+        {"25519+MLKEM768", "<alice-base64-hybrid-public-key>", "alice@alice.example.com"},
+        {"25519+MLKEM768", "<bob-base64-hybrid-public-key>", "bob@bob.example.com"},
+        {"25519+MLKEM768", "<carol-base64-hybrid-public-key>", "carol@carol.example.com"}
     ]}.
 
 A text value holds one entry line per key:
