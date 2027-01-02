@@ -467,8 +467,8 @@ with the ConfigMap containing everything except the private key:
 
     {dir, "/var/lib/noisegate"}.
     {authorized_keys, [
-        {"25519+MLKEM768", "pWEtzDwNCbr6YlNjYNPIh931+jJTcN7GY5RZI0danWA=", "alice@alice.default.svc.cluster.local"},
-        {"25519+MLKEM768", "gNpF3uHlBFLX8TKhZYmJBfMotlbNUfXTbcifHD7stVc=", "bob@bob.default.svc.cluster.local"}
+        {"25519+MLKEM768", "<alice-base64-hybrid-public-key>", "alice@alice.default.svc.cluster.local"},
+        {"25519+MLKEM768", "<bob-base64-hybrid-public-key>", "bob@bob.default.svc.cluster.local"}
     ]}.
 
 The identity key file name can also be configured with `key_file`
